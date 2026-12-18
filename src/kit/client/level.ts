@@ -7,24 +7,20 @@
  * Floor and cliffs are `Scenery` (one draw call per piece, culled to the
  * view). Walls are their own InstancedMesh because they move: a wall standing
  * between the camera and the player sinks into the floor, so the player is
- * never hidden (docs/wiki/art/direction.md, readability rules), and so does a
- * wall in front of a body the light reaches, so its waking shows (cover.ts
- * decides which). What is left is the kit's `wall_cut` stub (a broken course
+ * never hidden (cover.ts, or the caller's own rule). What is left is the kit's `wall_cut` stub (a broken course
  * with a pale top, one more InstancedMesh holding only the sunk walls), so a
  * cut wall reads as cut.
  */
 import * as THREE from 'three';
 import { Scenery, instancedModel, type Model } from 'gravemind/client';
 import { TILE, type RoomData } from '../sim/index.js';
-import { sinks } from './cover.js';
+import { covers } from './cover.js';
 
 /** Tiles that get a floor slab. */
 const FLOORED: readonly number[] = [TILE.FLOOR, TILE.EXIT, TILE.GATE, TILE.GATE_OPEN, TILE.PROP];
 /** Tiles that are open drops (the chasm, under the bridge). */
 const DROP: readonly number[] = [TILE.GAP, TILE.BRIDGE_GAP, TILE.BRIDGE, TILE.VOID];
 
-/** No lit bodies (the default). */
-const NONE: readonly number[] = [];
 /** A sinking wall's scale below which its `wall_cut` stub is drawn (the stub is 0.26 of the wall's 1.6; it stays hidden inside until then). */
 const STUB_FROM = 0.3;
 /** A sunk wall's scale. */
@@ -84,19 +80,17 @@ export class Level {
     this.stubs = instancedModel(tiles, this.wallCells.length, { piece: 'wall_cut' });
     this.stubs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.root.add(this.walls, this.stubs);
-    this.layoutWalls(Infinity, Infinity, 0, NONE);
+    this.layoutWalls(Infinity, Infinity, 0);
   }
 
   /**
    * Per frame: cull the scenery to the camera and sink the walls that stand
-   * between the camera and the player (px, pz) or a body the light reaches
-   * (`lit`: x, z pairs of the corpses in the light: stirring, waking, hunting or resting).
-   * `cut`, when given, decides instead which walls sink (the level editor's
-   * 3D view, whose camera turns; the game never passes it).
+   * between the camera and the player (px, pz). `cut`, when given, decides
+   * instead which walls sink (the mage page, whose camera turns).
    */
-  update(camera: THREE.Camera, px: number, pz: number, dt: number, lit: readonly number[] = NONE, cut?: (wx: number, wz: number) => boolean): void {
+  update(camera: THREE.Camera, px: number, pz: number, dt: number, cut?: (wx: number, wz: number) => boolean): void {
     this.scenery.cull(camera);
-    this.layoutWalls(px, pz, dt, lit, cut);
+    this.layoutWalls(px, pz, dt, cut);
   }
 
   /** Whether any wall is still easing toward its height (the editor's smoke waits for it). */
@@ -109,14 +103,14 @@ export class Level {
     return this.wallCells.filter((w) => w.down).map((w) => `${w.x - 0.5},${w.z - 0.5}`);
   }
 
-  private layoutWalls(px: number, pz: number, dt: number, lit: readonly number[], cut?: (wx: number, wz: number) => boolean): void {
+  private layoutWalls(px: number, pz: number, dt: number, cut?: (wx: number, wz: number) => boolean): void {
     const k = dt > 0 ? 1 - Math.exp(-dt * 9) : 1;
     const { m, q, p, s } = this;
     let stubs = 0;
     for (let i = 0; i < this.wallCells.length; i++) {
       const w = this.wallCells[i]!;
       // A covering wall sinks below its stub (0.26 of 1.6 tall), which then shows.
-      w.down = cut ? cut(w.x, w.z) : sinks(w.x, w.z, px, pz, lit);
+      w.down = cut ? cut(w.x, w.z) : covers(w.x, w.z, px, pz);
       const target = w.down ? SUNK : 1;
       w.h += (target - w.h) * k;
       p.set(w.x, 0, w.z);

@@ -10,14 +10,13 @@
  * A `mark` set (a second instance, one more draw call) also marks the pixels
  * it covers for the grade pass: its sprites subtract their coverage from the
  * scene target's alpha, which every other material leaves at 1. The grade
- * keeps marked pixels as glints in the dead world (corpse embers, gate runes,
- * the exit), so what warns or guides stays readable outside the aura while
+ * keeps marked pixels as glints in the dead world (spirits, a sorcerer's staff,
+ * gate runes, the exit), so what warns or guides stays readable outside the aura while
  * every other glow greys out with the rest.
  *
  * A set can also draw its own sprite (`texture`, an RGBA image) blended over
- * the scene (`blend: 'over'`) instead of added to it: the life cap's numbered
- * badges and the dark rims of resting lives (src/client/lives.ts) are such
- * sets, one draw call each.
+ * the scene (`blend: 'over'`) instead of added to it: Revenant's life-cap
+ * badges were such sets, one draw call each.
  */
 import * as THREE from 'three';
 
