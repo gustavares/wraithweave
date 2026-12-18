@@ -50,6 +50,8 @@ const PAD_SLOTS: [number, number][] = [
 const DEAD = 0.22;
 /** Holding a D-pad direction slides the drop from padTapRange to fieldRange over this long. */
 const SLIDE = 0.6;
+/** How often the gamepad is sampled between frames (ms), so a quick tap is not lost. */
+const PAD_SAMPLE_MS = 8;
 
 export class MageInput {
   /** Where you aim (world), and whether there is an aim yet. */
@@ -65,6 +67,12 @@ export class MageInput {
   private moveZ = 0;
   private time = 0;
   private padPrev: boolean[] = [];
+  /**
+   * Buttons seen down by a sample since the last update. The Gamepad API has
+   * no button events, and a frame can take longer than a quick tap (a slow
+   * phone, a stall): sampling between frames keeps such a tap from being lost.
+   */
+  private padLatch: boolean[] = [];
   /** Gamepad aim, relative to the mage (kept when the stick lets go). */
   private padAim = { dx: 1, dz: 0, dist: 5 };
   private dropHold: { button: number; slot: number; t: number } | null = null;
@@ -110,6 +118,22 @@ export class MageInput {
     window.addEventListener('blur', () => {
       this.keys.clear();
       this.held.bolt = this.held.orb = false;
+    });
+    setInterval(() => this.samplePad(), PAD_SAMPLE_MS);
+  }
+
+  private static firstPad(): Gamepad | null {
+    const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const p of pads) if (p && p.connected) return p;
+    return null;
+  }
+
+  /** Latch every button that is down now, until the next update reads it. */
+  private samplePad(): void {
+    const gp = MageInput.firstPad();
+    if (!gp) return;
+    gp.buttons.forEach((x, i) => {
+      if (x.pressed || x.value > 0.5) this.padLatch[i] = true;
     });
   }
 
@@ -213,18 +237,19 @@ export class MageInput {
   }
 
   private pollPad(dt: number, b: { rx: number; rz: number; fx: number; fz: number }): { sx: number; sy: number; rt: boolean; lt: boolean } | null {
-    const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
-    let gp: Gamepad | null = null;
-    for (const p of pads) if (p && p.connected) {
-      gp = p;
-      break;
+    const gp = MageInput.firstPad();
+    if (!gp) {
+      this.padLatch = [];
+      return null;
     }
-    if (!gp) return null;
     const ax = (i: number) => {
-      const v = gp!.axes[i] ?? 0;
+      const v = gp.axes[i] ?? 0;
       return Math.abs(v) < DEAD ? 0 : v;
     };
-    const down = gp.buttons.map((x) => x.pressed || x.value > 0.5);
+    // A button tapped and let go since the last update counts as down for this
+    // one update (so it is pressed now and released on the next).
+    const down = gp.buttons.map((x, i) => x.pressed || x.value > 0.5 || !!this.padLatch[i]);
+    this.padLatch = [];
     const pressed = (i: number) => !!down[i] && !this.padPrev[i];
     const released = (i: number) => !down[i] && !!this.padPrev[i];
     const lx = ax(0);
