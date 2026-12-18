@@ -1,0 +1,316 @@
+/**
+ * The mage test (mage.html): the spell core of the mage game, played in a
+ * training arena built from Revenant's kit. Revenant's own page (index.html)
+ * is untouched; this page shares its renderer setup, tiles, models, grade
+ * pass and glow sprites, and runs its own pure sim (src/mage/sim) on an
+ * InlineHost.
+ *
+ * New here, beside Revenant: the camera turns in quarter turns (Z / C, or
+ * the right stick's click), and walls sink by the camera's actual view, not
+ * Revenant's fixed one.
+ */
+import * as THREE from 'three';
+import { FrameCap, InlineHost, hashSeed } from 'gravemind/core';
+import { GameRenderer, PerfMeter, setupViewport } from 'gravemind/client';
+import type { RenderView } from 'gravemind/core';
+import { createGrade } from '../client/grade.js';
+import { Halos } from '../client/halos.js';
+import { Level as RoomView } from '../client/level.js';
+import { loadModels } from '../client/models.js';
+import { ARENA_ROOM } from './sim/arena.js';
+import { DEFAULT_LOADOUT, EMOTION_COLOR, FIELD_EMOTIONS, MA, MAGE, MAGE_ARCHETYPES, MAGE_HASH, MAGE_VERSION, TEAM, TEAM_COLOR, UNIT, type Emotion } from './sim/config.js';
+import { MageFactory, type MageCommand, type MageHud, type MageWorld } from './sim/game.js';
+import { Hud } from './client/hud.js';
+import { MageInput } from './client/input.js';
+import { Marks } from './client/marks.js';
+
+const params = new URLSearchParams(location.search);
+const container = document.getElementById('game')!;
+
+/* ------------------------------------------------------------- loadout */
+const LOADOUT_KEY = 'revenant.mage.loadout.v1';
+function storedLoadout(): Emotion[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(LOADOUT_KEY) ?? 'null') as Emotion[] | null;
+    if (Array.isArray(v) && v.length === 3 && new Set(v).size === 3 && v.every((e) => FIELD_EMOTIONS.includes(e))) return v;
+  } catch {
+    /* storage off: the default */
+  }
+  return [...DEFAULT_LOADOUT];
+}
+let loadout = storedLoadout();
+let casterFields = params.get('caster') !== '0';
+
+/* ----------------------------------------------------------------- sim */
+const seed = Number(params.get('seed') ?? hashSeed('mage', Date.now()));
+const host = new InlineHost<MageWorld>(MageFactory, seed);
+let seq = 0;
+function send(type: string, data: unknown): void {
+  host.send({ seq: ++seq, clientTick: host.tick, type, data } as MageCommand);
+}
+function startRun(): void {
+  send('loadout', { fields: loadout });
+  send('casterFields', { on: casterFields });
+}
+startRun();
+
+/* ------------------------------------------------------------ renderer */
+const dpr = Math.min(2, window.devicePixelRatio || 1);
+const grade = createGrade({ scale: Number(params.get('scale') ?? 1), samples: Number(params.get('msaa') ?? (dpr < 2 ? 4 : 0)) });
+const gradeOn = params.get('grade') !== '0';
+const marks = new Marks();
+const renderer = new GameRenderer({
+  container,
+  archetypes: MAGE_ARCHETYPES,
+  camera: { viewHeight: Number(params.get('vh') ?? 15), minZoom: 0.6, maxZoom: 1.8 },
+  background: 0x05070a,
+  fog: false,
+  post: gradeOn ? grade.pass : null,
+  onCustomEvent: (type, data) => onFx(type, data)
+});
+await renderer.ready;
+
+// Revenant's warm light rig (src/main.ts): one directional, one hemisphere, one ambient.
+renderer.scene.traverse((o) => {
+  const l = o as THREE.Light;
+  if ((o as THREE.DirectionalLight).isDirectionalLight) {
+    l.color.set('#fff0dc');
+    l.intensity = 2.3;
+    o.position.set(-6, 20, 12);
+  } else if ((o as THREE.HemisphereLight).isHemisphereLight) {
+    l.color.set('#b9d4ff');
+    (l as THREE.HemisphereLight).groundColor.set('#3a2a1a');
+    l.intensity = 1.1;
+  } else if ((o as THREE.AmbientLight).isAmbientLight) {
+    l.color.set('#5a6070');
+    l.intensity = 1.0;
+  }
+});
+
+const model = await loadModels(['player', 'corpse', 'tiles'] as const);
+const reg = renderer.registry;
+
+/** Who is walking (the hero clip), by id: the view carries no velocity, so compare positions. */
+const lastPos = new Map<number, { x: number; z: number; moving: boolean }>();
+function moving(v: RenderView, i: number): boolean {
+  return lastPos.get(v.id[i]!)?.moving ?? false;
+}
+
+// The mage and the ally: Revenant's cursed one (placeholders for a mage).
+reg.registerHero('mage', { model: model.player, maxInstances: 1, animation: { clip: (v, i) => (moving(v, i) ? 'walk' : 'idle') } });
+reg.registerHero('ally', { model: model.player, maxInstances: 1, animation: { clip: (v, i) => (moving(v, i) ? 'walk' : 'idle') } });
+// Training dummies and the enemy caster: risen corpses held upright (the 'frozen' pose).
+const popOnHit = (v: RenderView, i: number, out: { scale: number }) => {
+  if (v.state[i]! & UNIT.HIT) out.scale *= 1.08;
+};
+reg.register('dummy', { model: model.corpse, maxInstances: 4, animation: { clip: () => 'frozen' }, pose: popOnHit, hpBar: true });
+reg.register('caster', { model: model.corpse, maxInstances: 1, scale: 1.15, animation: { clip: () => 'frozen' }, pose: popOnHit, hpBar: true });
+// The grave: a placeholder headstone.
+reg.register('grave', { geometry: new THREE.BoxGeometry(0.75, 1.05, 0.28), color: 0x6f6a62, maxInstances: 2 });
+// Spells: placeholder shapes in their emotion's colour (low nibble of the state byte; ghost when plain).
+const emoTint = (v: RenderView, i: number, out: THREE.Color) => {
+  out.set(EMOTION_COLOR[v.state[i]! & 0x0f] ?? 0xffffff);
+  return true;
+};
+reg.register('bolt', { geometry: new THREE.SphereGeometry(0.16, 12, 8), emissive: true, yOffset: 0.9, maxInstances: 64, tint: emoTint, faceYaw: false });
+reg.register('orb', { geometry: new THREE.IcosahedronGeometry(0.34, 1), emissive: true, yOffset: 0.9, maxInstances: 32, tint: emoTint, bob: 0.06, bobStyle: 'hover' });
+reg.register('weapon', { geometry: new THREE.OctahedronGeometry(0.4, 0), emissive: true, yOffset: 0.9, maxInstances: 8, tint: emoTint, forward: '+Z' });
+reg.register('wall', {
+  geometry: new THREE.BoxGeometry(MAGE.wallThick, 1.3, MAGE.wallLength),
+  forward: '+Z',
+  maxInstances: 16,
+  tint: (v, i, out) => {
+    const e = v.state[i]! & 0x0f;
+    out.set(e ? EMOTION_COLOR[e]! : TEAM_COLOR[v.team[i]!]!).multiplyScalar(0.55);
+    return true;
+  },
+  pose: (v, i, out) => {
+    // Rise in over a moment, sink over the last half second.
+    const left = v.hp[i]!;
+    const age = v.maxHp[i]! - left;
+    out.scale *= Math.min(1, age / 0.15, left / 0.5);
+  }
+});
+
+const halos = new Halos(256, { mark: true });
+renderer.scene.add(halos.mesh, marks.root);
+const roomView = new RoomView(ARENA_ROOM, model.tiles);
+grade.setRoom(ARENA_ROOM);
+renderer.scene.add(roomView.root);
+
+const viewport = setupViewport({ onResize: (w, h, d) => renderer.resize(w, h, d), onVisibility: (v) => (v ? host.resume() : host.pause()) });
+void viewport;
+await renderer.warmUp();
+document.getElementById('loading')?.remove();
+const meter = new PerfMeter({ renderer });
+
+/* ----------------------------------------------------------------- HUD */
+const hud = new Hud(document.getElementById('hud')!, {
+  setLoadout: (f) => {
+    loadout = f;
+    try {
+      localStorage.setItem(LOADOUT_KEY, JSON.stringify(f));
+    } catch {
+      /* storage off */
+    }
+    send('loadout', { fields: f });
+  },
+  setCasterFields: (on) => {
+    casterFields = on;
+    send('casterFields', { on });
+  },
+  restart
+});
+
+function restart(): void {
+  host.restart(seed + host.tick + 1);
+  startRun();
+  lastPos.clear();
+  const s = host.world.store;
+  const m = s.slot(host.world.state.mage);
+  renderer.rig.snapTo(s.x[m]!, s.z[m]!);
+}
+
+/* --------------------------------------------------------------- input */
+const rig = renderer.rig;
+const camRight = new THREE.Vector3();
+const camUp = new THREE.Vector3();
+const camBack = new THREE.Vector3();
+let mageX = ARENA_ROOM.playerStart.x;
+let mageZ = ARENA_ROOM.playerStart.z;
+let allyX = 0;
+let allyZ = 0;
+const input = new MageInput({
+  surface: renderer.inputSurface,
+  toWorld: (x, y, out) => renderer.screenToWorld(x, y, out),
+  basis: () => {
+    renderer.camera.updateMatrixWorld();
+    renderer.camera.matrixWorld.extractBasis(camRight, camUp, camBack);
+    const rl = Math.hypot(camRight.x, camRight.z) || 1;
+    const fl = Math.hypot(camBack.x, camBack.z) || 1;
+    return { rx: camRight.x / rl, rz: camRight.z / rl, fx: -camBack.x / fl, fz: -camBack.z / fl };
+  },
+  mage: () => ({ x: mageX, z: mageZ }),
+  allies: () => [{ x: allyX, z: allyZ }],
+  send,
+  rotate: (dir) => rig.rotateBy((dir * Math.PI) / 2),
+  zoom: (f) => rig.zoomBy(f),
+  restart,
+  toggleHelp: () => hud.toggleHelp(),
+  recover: () => (host.state as MageHud | undefined)?.recover ?? 0
+});
+
+/* ------------------------------------------------------------------ fx */
+let lastView: RenderView | null = null;
+function onFx(type: string, data: unknown): void {
+  marks.event(type, data);
+  const d = data as { from?: number; to?: number; emo?: number };
+  if (lastView && (type === 'hand' || type === 'steal') && d.from !== undefined && d.to !== undefined)
+    marks.link(lastView, d.from, d.to, type === 'hand' ? EMOTION_COLOR[d.emo ?? 0]! : EMOTION_COLOR[5]!);
+}
+
+/* --------------------------------------------------------------- walls */
+// Walls between the camera and the mage sink (Revenant's rule, src/client/cover.ts),
+// judged along the camera's real view so it holds at every quarter turn.
+let viewX = Math.SQRT1_2;
+let viewZ = Math.SQRT1_2;
+function covers(wx: number, wz: number): boolean {
+  const rx = wx - mageX;
+  const rz = wz - mageZ;
+  const depth = rx * viewX + rz * viewZ;
+  const side = Math.abs(rx * viewZ - rz * viewX);
+  return depth > -0.2 && depth < 3.2 && side < 1.6;
+}
+
+/* ---------------------------------------------------------------- loop */
+const cap = new FrameCap({ maxFps: 60 });
+const glow = new THREE.Color();
+const auraR = Number(params.get('aura') ?? 8);
+let elapsed = 0;
+let fpsAcc = 0;
+let fpsN = 0;
+rig.snapTo(mageX, mageZ);
+
+const debug = { frames: 0, drawCalls: 0, hud: undefined as MageHud | undefined, fps: 0, mage: { x: 0, z: 0 }, yaw: 0, host, send };
+(window as unknown as { __mage: typeof debug }).__mage = debug;
+
+function frame(now: number): void {
+  const step = cap.tick(now);
+  if (step < 0) {
+    requestAnimationFrame(frame);
+    return;
+  }
+  meter.frameStart(now);
+  const dt = Math.min(0.1, step);
+  elapsed += dt;
+  input.update(dt);
+  const view = host.frame(dt);
+  lastView = view;
+  const events = host.drainEvents();
+  const h = host.state as MageHud | undefined;
+  hud.setPad(input.device === 'pad');
+  hud.update(h);
+  renderer.consumeEvents(events);
+
+  halos.begin(renderer.camera);
+  for (let i = 0; i < view.count; i++) {
+    const a = view.arch[i]!;
+    const x = view.x[i]!;
+    const z = view.z[i]!;
+    if (a === MA.mage) {
+      mageX = x;
+      mageZ = z;
+    } else if (a === MA.ally) {
+      allyX = x;
+      allyZ = z;
+    }
+    if (a <= MA.caster) {
+      const id = view.id[i]!;
+      const p = lastPos.get(id);
+      const mv = !!p && Math.hypot(x - p.x, z - p.z) > 0.4 * dt;
+      lastPos.set(id, { x, z, moving: mv });
+      if (view.state[i]! & UNIT.ARMED) halos.add(x, 1.2, z, 0.9, glow.set(0xffffff), 0.5);
+    } else if (a === MA.bolt || a === MA.orb || a === MA.weapon) {
+      halos.add(x, 0.9, z, a === MA.orb ? 1.6 : 1.1, glow.set(EMOTION_COLOR[view.state[i]! & 0x0f]!), 0.9);
+    } else if (a === MA.field) {
+      halos.add(x, 0.2, z, 1.2, glow.set(EMOTION_COLOR[view.state[i]! & 0x0f]!), view.team[i] === TEAM.neutral ? 0.35 : 0.5);
+    }
+  }
+  halos.flush();
+  rig.follow(mageX, mageZ, dt);
+  // The camera's ground direction toward the viewer, for the wall cut.
+  {
+    const c = renderer.camera.position;
+    const dx = c.x - rig.target.x;
+    const dz = c.z - rig.target.z;
+    const l = Math.hypot(dx, dz) || 1;
+    viewX = dx / l;
+    viewZ = dz / l;
+  }
+  grade.set(mageX, mageZ, auraR);
+  roomView.update(renderer.camera, mageX, mageZ, dt, [], covers);
+  marks.aim.on = input.aim.on;
+  marks.aim.x = input.aim.x;
+  marks.aim.z = input.aim.z;
+  marks.aim.drop = input.dropping >= 0 ? (loadout[input.dropping] ?? -1) : -1;
+  marks.update(view, dt, elapsed, { x: mageX, z: mageZ });
+  renderer.render(view, dt, elapsed);
+  meter.frameEnd();
+
+  debug.frames++;
+  debug.drawCalls = renderer.drawCalls;
+  debug.hud = h;
+  debug.mage.x = mageX;
+  debug.mage.z = mageZ;
+  debug.yaw = rig.targetYaw;
+  fpsAcc += dt;
+  fpsN++;
+  if (fpsAcc >= 0.5) {
+    debug.fps = Math.round(fpsN / fpsAcc);
+    fpsAcc = 0;
+    fpsN = 0;
+    hud.stats(`${debug.fps} fps · ${renderer.drawCalls} draws\nmage ${MAGE_VERSION} · config ${MAGE_HASH.toString(16)}`);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
