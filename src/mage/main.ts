@@ -1,22 +1,21 @@
 /**
- * The mage test (mage.html): the spell core of the mage game, played in a
- * training arena built from Revenant's kit. Revenant's own page (index.html)
- * is untouched; this page shares its renderer setup, tiles, models, grade
- * pass and glow sprites, and runs its own pure sim (src/mage/sim) on an
- * InlineHost.
+ * The mage test (index.html): the spell core of the mage game, played in a
+ * training arena built from the kit copied from Revenant (src/kit): its
+ * renderer setup, tiles, models, grade pass and glow sprites. The game runs
+ * its own pure sim (src/mage/sim) on an InlineHost.
  *
- * New here, beside Revenant: the camera turns in quarter turns (Z / C, or
- * the right stick's click), and walls sink by the camera's actual view, not
+ * New beside Revenant: the camera turns in quarter turns (Z / C, or the
+ * right stick's click), and walls sink by the camera's actual view, not
  * Revenant's fixed one.
  */
 import * as THREE from 'three';
 import { FrameCap, InlineHost, hashSeed } from 'gravemind/core';
 import { GameRenderer, PerfMeter, setupViewport } from 'gravemind/client';
 import type { RenderView } from 'gravemind/core';
-import { createGrade } from '../client/grade.js';
-import { Halos } from '../client/halos.js';
-import { Level as RoomView } from '../client/level.js';
-import { loadModels } from '../client/models.js';
+import { createGrade } from '../kit/client/grade.js';
+import { Halos } from '../kit/client/halos.js';
+import { Level as RoomView } from '../kit/client/level.js';
+import { loadModels } from '../kit/client/models.js';
 import { ARENA_ROOM } from './sim/arena.js';
 import { DEFAULT_LOADOUT, EMOTION_COLOR, FIELD_EMOTIONS, MA, MAGE, MAGE_ARCHETYPES, MAGE_HASH, MAGE_VERSION, TEAM, TEAM_COLOR, UNIT, type Emotion } from './sim/config.js';
 import { MageFactory, type MageCommand, type MageHud, type MageWorld } from './sim/game.js';
@@ -28,7 +27,7 @@ const params = new URLSearchParams(location.search);
 const container = document.getElementById('game')!;
 
 /* ------------------------------------------------------------- loadout */
-const LOADOUT_KEY = 'revenant.mage.loadout.v1';
+const LOADOUT_KEY = 'wraithweave.loadout.v1';
 function storedLoadout(): Emotion[] {
   try {
     const v = JSON.parse(localStorage.getItem(LOADOUT_KEY) ?? 'null') as Emotion[] | null;
@@ -210,7 +209,7 @@ function onFx(type: string, data: unknown): void {
 }
 
 /* --------------------------------------------------------------- walls */
-// Walls between the camera and the mage sink (Revenant's rule, src/client/cover.ts),
+// Walls between the camera and the mage sink (Revenant's rule, src/kit/client/cover.ts),
 // judged along the camera's real view so it holds at every quarter turn.
 let viewX = Math.SQRT1_2;
 let viewZ = Math.SQRT1_2;

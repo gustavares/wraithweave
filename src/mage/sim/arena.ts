@@ -1,12 +1,12 @@
 /**
- * The mage test's arena: a walled room in Revenant's level format (so the
- * client draws it with Revenant's tile kit, cliffs and wall cut, and the grade
+ * The mage test's arena: a walled room in Revenant's level format (src/kit;
+ * so the client draws it with the tile kit, cliffs and wall cut, and the grade
  * pass knows its walls), with the training cast placed in it.
  *
  * Pure data: no Three, no DOM, no module-level mutable state.
  */
 import { Tilemap } from 'gravemind/core';
-import { TILE, buildRoomData, parseLevel, type Level, type RoomData } from '../../sim/index.js';
+import { TILE, buildRoomData, parseLevel, type Level, type RoomData } from '../../kit/sim/index.js';
 
 const TERRAIN = [
   '########################',

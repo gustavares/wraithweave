@@ -9,7 +9,8 @@
     "dev": "vite",
     "build": "vite build",
     "build:artifact": "vite build --mode artifact",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "smoke": "node scripts/smoke.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

@@ -3,8 +3,16 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "lib": ["ES2022", "DOM", "DOM.Iterable", "WebWorker.ImportScripts"],
-    "types": ["node", "vite/client"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable",
+      "WebWorker.ImportScripts"
+    ],
+    "types": [
+      "node",
+      "vite/client"
+    ],
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
@@ -17,9 +25,31 @@
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "paths": {
-      "gravemind/client/webgpu": ["../gravemind-engine/src/client/webgpu.ts"],
-      "gravemind/*": ["../gravemind-engine/src/*/index.ts"]
+      "three": [
+        "./node_modules/@types/three/index.d.ts"
+      ],
+      "three/webgpu": [
+        "./node_modules/@types/three/build/three.webgpu.d.ts"
+      ],
+      "three/addons/*": [
+        "./node_modules/@types/three/examples/jsm/*"
+      ],
+      "three/examples/jsm/*": [
+        "./node_modules/@types/three/examples/jsm/*"
+      ],
+      "gravemind/client/webgpu": [
+        "../gravemind-engine/src/client/webgpu.ts"
+      ],
+      "gravemind/*": [
+        "../gravemind-engine/src/*/index.ts"
+      ]
     }
   },
-  "include": ["src", "test", "scripts/**/*.ts", "vite.config.ts", "vitest.config.ts"]
+  "include": [
+    "src",
+    "test",
+    "scripts/**/*.ts",
+    "vite.config.ts",
+    "vitest.config.ts"
+  ]
 }
