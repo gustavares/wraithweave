@@ -1,0 +1,6 @@
+# Keep LF everywhere, so a Windows clone checks out the same bytes as CI and
+# tests that read files (or hash them) pass on every machine.
+* text=auto eol=lf
+*.glb binary
+*.jpg binary
+*.png binary
