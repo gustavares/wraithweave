@@ -59,6 +59,21 @@ All from the decisions on the "Mage game so far" page:
   replaces the staff for about 5 hits or 10 s, one at a time, ends with a
   strong hit, can be thrown (strong hit) or handed to the ally.
 
+## Who stands in the arena
+
+Two of the five enemy families (locked 2026-12-18) stand in as placeholders,
+drawn in code (`src/mage/client/figures.ts`) until forge makes real models:
+
+- **The training dummies are Unquiet spirits:** floating, see-through wisps
+  with a trailing tail and a faint glow. They are all one ghost blue for now:
+  the sim gives them no emotion yet, so the Unquiet's rule (a matching field
+  feeds them, the opposite one hurts) is not in yet either.
+- **The enemy caster is a dark sorcerer:** a hooded, robed silhouette with a
+  staff whose head glows violet. It already lays its own fields, as the
+  family's rule asks.
+
+The mage and the ally still use Revenant's hero model.
+
 ## Choices made here (not decided)
 
 These are first guesses, all in `MAGE` (`src/mage/sim/config.ts`), for the
@@ -75,11 +90,11 @@ the mage is downed for 1.5 s and stands back up at the start.
   (commands, fields, finishers, the ally and the enemy caster, the HUD).
   Tests: `test/mage.test.ts`.
 - `src/mage/client/` — `input.ts` (both layouts), `hud.ts`, `marks.ts`
-  (field discs, rings, reticle, swings and chains: placeholder visuals).
+  (field discs, rings, reticle, swings and chains: placeholder visuals),
+  `figures.ts` (the enemies' code-made placeholder figures).
 - `src/mage/main.ts` — the page: Revenant's renderer setup, tiles, grade
   pass, glow sprites and models (from `src/kit/`), the camera's quarter
   turns, and walls that sink along the camera's real view.
 - `src/kit/` — the pieces copied from Revenant; its README lists them.
 - `npm run smoke` (after `npm run build`) — the page in headless Chromium,
-  with a stubbed gamepad. Screenshots go to `dist/smoke/`; the ones in
-  `docs/mage/smoke/` are from the run in Revenant's PR 11.
+  with a stubbed gamepad. Screenshots go to `dist/smoke/`.
