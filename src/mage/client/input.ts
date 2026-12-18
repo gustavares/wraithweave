@@ -14,6 +14,10 @@
  * right) drops fields: a tap 4 m out along the aim, holding slides it out to
  * 6 m, releasing drops it; clicking the right stick turns the camera.
  *
+ * Touch (client/touch.ts drives it): a floating stick moves; each cast
+ * button aims by dragging from it (a tap aims at the nearest enemy), and the
+ * aim lives relative to the mage, as the gamepad's does.
+ *
  * Directions are read on screen and turned into the world by the camera's
  * own axes, so they stay right whatever way the camera faces.
  */
@@ -29,6 +33,8 @@ export interface InputDeps {
   mage(): Vec2;
   /** Teammates' positions (to hand a weapon with the gamepad: the nearest along the aim). */
   allies(): Vec2[];
+  /** Enemies' positions (a touch tap aims at the nearest). */
+  enemies(): Vec2[];
   send(type: string, data: unknown): void;
   rotate(dir: 1 | -1): void;
   zoom(factor: number): void;
@@ -52,19 +58,25 @@ const DEAD = 0.22;
 const SLIDE = 0.6;
 /** How often the gamepad is sampled between frames (ms), so a quick tap is not lost. */
 const PAD_SAMPLE_MS = 8;
+/** A touch tap aims at the nearest enemy this close, else along the last aim. */
+const TAP_REACH = 12;
+
+export type InputDevice = 'mouse' | 'pad' | 'touch';
 
 export class MageInput {
   /** Where you aim (world), and whether there is an aim yet. */
   readonly aim = { x: 0, z: 0, on: false };
   /** The slot a held D-pad direction is about to drop, or -1. */
   dropping = -1;
-  device: 'mouse' | 'pad' = 'mouse';
+  device: InputDevice = 'mouse';
   private readonly keys = new Set<string>();
   private pointer = { x: 0, y: 0, in: false };
   private held = { bolt: false, orb: false };
   private lastCast = 0;
   private moveX = 0;
   private moveZ = 0;
+  /** The touch stick, on screen (right, up), length <= 1. */
+  private readonly steer = { x: 0, y: 0 };
   private time = 0;
   private padPrev: boolean[] = [];
   /**
@@ -205,6 +217,8 @@ export class MageInput {
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) sx -= 1;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) sy += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) sy -= 1;
+    sx += this.steer.x;
+    sy += this.steer.y;
     const pad = this.pollPad(dt, b);
     if (pad) {
       sx += pad.sx;
@@ -223,17 +237,124 @@ export class MageInput {
       this.deps.send('move', { x: mx, z: mz });
     }
     if (this.device === 'mouse') this.pointAim();
-    else if (!pad) {
-      const m = this.deps.mage();
-      this.aim.x = m.x + this.padAim.dx * this.padAim.dist;
-      this.aim.z = m.z + this.padAim.dz * this.padAim.dist;
-      this.aim.on = true;
-    }
+    else if (!pad) this.relAim();
     if (this.aim.on) this.deps.send('aim', { x: this.aim.x, z: this.aim.z });
     // Held casts repeat as soon as recovery allows.
     const ready = this.deps.recover() <= 0 && this.time - this.lastCast > 0.08;
     if (ready && (this.held.bolt || (pad?.rt ?? false))) this.cast('bolt');
     else if (ready && (this.held.orb || (pad?.lt ?? false))) this.cast('orb');
+  }
+
+  /** Throw the Arm weapon at the aim, or hand it to the teammate nearest the aim line (within ~25 degrees). */
+  private throwAlongAim(): void {
+    const m = this.deps.mage();
+    let target = { x: this.aim.x, z: this.aim.z };
+    let best = Math.cos(0.45);
+    for (const a of this.deps.allies()) {
+      const dx = a.x - m.x;
+      const dz = a.z - m.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 0.5 || d > 9) continue;
+      const c = (dx * this.padAim.dx + dz * this.padAim.dz) / d;
+      if (c > best) {
+        best = c;
+        target = { x: a.x, z: a.z };
+      }
+    }
+    this.deps.send('throw', target);
+  }
+
+  /** The aim from the stored direction and reach, relative to the mage (gamepad and touch). */
+  private relAim(): void {
+    const m = this.deps.mage();
+    this.aim.x = m.x + this.padAim.dx * this.padAim.dist;
+    this.aim.z = m.z + this.padAim.dz * this.padAim.dist;
+    this.aim.on = true;
+  }
+
+  /* ------------------------------------------------------------- touch */
+
+  /** The touch stick: a direction on screen (right, up), length 0..1. */
+  touchSteer(x: number, y: number): void {
+    this.device = 'touch';
+    this.steer.x = x;
+    this.steer.y = y;
+  }
+
+  /**
+   * Aim along a drag on screen (px, y down) from a touch button; `k` (0..1,
+   * how far the drag went) picks the reach between `near` and `far` metres.
+   */
+  touchAim(dx: number, dy: number, k: number, near: number, far: number): void {
+    this.device = 'touch';
+    const b = this.deps.basis();
+    const wx = dx * b.rx - dy * b.fx;
+    const wz = dx * b.rz - dy * b.fz;
+    const l = Math.hypot(wx, wz);
+    if (l < 1e-6) return;
+    this.padAim.dx = wx / l;
+    this.padAim.dz = wz / l;
+    this.padAim.dist = near + (far - near) * Math.max(0, Math.min(1, k));
+    this.relAim();
+  }
+
+  /** A touch tap's aim: the nearest enemy within reach, else the last direction and reach. */
+  touchAutoAim(): void {
+    this.device = 'touch';
+    const m = this.deps.mage();
+    let best = TAP_REACH;
+    for (const e of this.deps.enemies()) {
+      const dx = e.x - m.x;
+      const dz = e.z - m.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 0.3 || d >= best) continue;
+      best = d;
+      this.padAim.dx = dx / d;
+      this.padAim.dz = dz / d;
+      this.padAim.dist = Math.max(1.5, d);
+    }
+    this.relAim();
+  }
+
+  /** Cast at the current aim (call touchAim or touchAutoAim first). */
+  touchCast(shape: CastShape): void {
+    this.relAim();
+    this.cast(shape);
+  }
+
+  /** Hold a Bolt or Orb button: it repeats as recovery allows, like a held click. */
+  touchHold(shape: 'bolt' | 'orb', on: boolean): void {
+    this.held[shape] = on;
+  }
+
+  /** Show where a field would drop (the aim ring takes the field's colour), or -1. */
+  touchDropping(slot: number): void {
+    this.dropping = slot;
+  }
+
+  /**
+   * Drop a field: dragged, at the aim (touchAim with near..fieldRange); a tap,
+   * padTapRange out along the aim, as the gamepad's D-pad tap.
+   */
+  touchDrop(slot: number, tap: boolean): void {
+    this.dropping = -1;
+    const m = this.deps.mage();
+    const dist = tap ? MAGE.padTapRange : Math.min(MAGE.fieldRange, this.padAim.dist);
+    this.deps.send('drop', { slot, x: m.x + this.padAim.dx * dist, z: m.z + this.padAim.dz * dist });
+  }
+
+  touchDodge(): void {
+    this.deps.send('dodge', { x: this.moveX, z: this.moveZ });
+  }
+
+  touchStaff(): void {
+    this.deps.send('staff', {});
+  }
+
+  /** Throw at the aim, or hand to the teammate along it. */
+  touchThrow(): void {
+    this.relAim();
+    this.throwAlongAim();
   }
 
   private pollPad(dt: number, b: { rx: number; rz: number; fx: number; fz: number }): { sx: number; sy: number; rt: boolean; lt: boolean } | null {
@@ -284,23 +405,7 @@ export class MageInput {
     // Dodge along the left stick (in the camera's frame), or toward the aim when it rests.
     if (pressed(PAD.A)) this.deps.send('dodge', { x: lx * b.rx - ly * b.fx, z: lx * b.rz - ly * b.fz });
     if (pressed(PAD.X)) this.deps.send('staff', {});
-    if (pressed(PAD.B)) {
-      // Hand to the teammate nearest the aim line (within ~25 degrees), else throw.
-      let target = aimAt;
-      let best = Math.cos(0.45);
-      for (const a of this.deps.allies()) {
-        const dx = a.x - m.x;
-        const dz = a.z - m.z;
-        const d = Math.hypot(dx, dz);
-        if (d < 0.5 || d > 9) continue;
-        const c = (dx * this.padAim.dx + dz * this.padAim.dz) / d;
-        if (c > best) {
-          best = c;
-          target = { x: a.x, z: a.z };
-        }
-      }
-      this.deps.send('throw', target);
-    }
+    if (pressed(PAD.B)) this.throwAlongAim();
     if (pressed(PAD.R3)) this.deps.rotate(1);
     if (pressed(PAD.BACK)) this.deps.restart();
     if (pressed(PAD.START)) this.deps.toggleHelp();

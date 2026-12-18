@@ -47,6 +47,51 @@
       #mhelp th { text-align: left; padding: 2px 12px 2px 0; color: #e8edf2; white-space: nowrap; font-weight: 600; }
       #mhelp td { padding: 2px 0; color: #aeb8c3; }
       #mhelp p { color: #aeb8c3; margin: 10px 0 0; }
+      /* Touch (client/touch.ts): body.touch. Landscape is the layout meant. */
+      #hud > #mtouch { pointer-events: none; }
+      #mtouch { position: fixed; inset: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+      #mtouch .tbtn, #tcam button { pointer-events: auto; touch-action: none; -webkit-tap-highlight-color: transparent; }
+      .tstick, .tknob { position: fixed; left: 0; top: 0; border-radius: 50%; pointer-events: none; }
+      .tstick { width: 112px; height: 112px; border: 2px solid rgba(220, 235, 255, .35); background: rgba(10, 14, 20, .25); }
+      .tknob { width: 46px; height: 46px; background: rgba(220, 235, 255, .45); }
+      #tcluster { position: fixed; right: calc(env(safe-area-inset-right) + 6px); bottom: calc(env(safe-area-inset-bottom) + 6px); width: 1px; height: 1px; }
+      .tbtn { position: absolute; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; display: grid; place-items: center; box-sizing: border-box;
+        border: 2px solid var(--c, rgba(207, 232, 255, .7)); background: color-mix(in srgb, var(--c, #cfe8ff) 16%, rgba(8, 11, 16, .62));
+        color: #eef4fa; font: 600 12px/1 ui-sans-serif, system-ui, sans-serif; text-shadow: 0 1px 2px #000; }
+      .tbtn.down { background: color-mix(in srgb, var(--c, #cfe8ff) 45%, rgba(8, 11, 16, .62)); transform: scale(.94); }
+      /* Positions: centres measured from the cluster's corner (right, bottom), two rings round Bolt. */
+      .t-bolt { width: 76px; height: 76px; margin: -38px 0 0 -38px; font-size: 14px; left: -54px; top: -54px; }
+      .t-orb { left: -54px; top: -150px; }
+      .t-wall { left: -122px; top: -122px; }
+      .t-zone { left: -150px; top: -54px; }
+      .t-arm { left: -96px; top: -212px; }
+      .t-throw { left: -170px; top: -190px; }
+      .t-staff { left: -214px; top: -128px; }
+      .t-dodge { left: -224px; top: -54px; --c: #9fe8d6; }
+      #tfields { position: fixed; display: flex; gap: 10px; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 10px); }
+      #tfields .tbtn { position: static; margin: 0; width: 58px; height: 58px; font-size: 11px; }
+      #tcam { position: fixed; top: calc(env(safe-area-inset-top) + 8px); left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
+      #tcam button { width: 40px; height: 40px; border-radius: 8px; background: rgba(10, 13, 18, .82); color: #d7dde4; border: 1px solid #2b3647; font: 600 18px/1 ui-sans-serif, system-ui, sans-serif; padding: 0; }
+      body.touch #mbars { top: calc(env(safe-area-inset-top) + 8px); bottom: auto; left: calc(env(safe-area-inset-left) + 8px); width: min(250px, 34vw); padding: 7px 8px; font-size: 11px; }
+      body.touch .slot { padding: 3px 4px; font-size: 10px; }
+      body.touch #mground, body.touch #marm { font-size: 10px; margin-top: 4px; }
+      body.touch #mside { top: calc(env(safe-area-inset-top) + 56px); bottom: auto; right: auto; left: 50%; transform: translateX(-50%); width: min(300px, 36vw); padding: 5px 8px; background: rgba(10, 13, 18, .55); }
+      body.touch #mlog { font-size: 10px; }
+      body.touch #mlog > div:nth-child(n + 4) { display: none; }
+      body.touch #mstatus { font-size: 10px; margin-bottom: 3px; }
+      body.touch #mpanel { top: calc(env(safe-area-inset-top) + 8px); right: calc(env(safe-area-inset-right) + 8px); width: 170px; padding: 9px 10px; }
+      body.touch #mpanel h1 { margin: 0; cursor: pointer; }
+      body.touch #mpanel h1::after { content: ' ▾'; }
+      body.touch #mpanel:not(.open) > :not(h1) { display: none; }
+      body.touch #mpanel button { padding: 9px 6px; }
+      body.touch #mpicker .grid button, body.touch #mpicker button { padding: 11px 6px; }
+      body.touch #mhelp { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(420px, 92vw); max-height: 86vh; overflow: auto; }
+      @media (orientation: portrait) {
+        body.touch #mbars { width: 52vw; }
+        body.touch #mside { top: auto; bottom: calc(env(safe-area-inset-bottom) + 330px); left: calc(env(safe-area-inset-left) + 8px); transform: none; width: 52vw; }
+        #tcam { top: calc(env(safe-area-inset-top) + 60px); left: auto; right: calc(env(safe-area-inset-right) + 8px); transform: none; flex-direction: column; }
+        #tfields { left: auto; transform: none; right: calc(env(safe-area-inset-right) + 10px); bottom: calc(env(safe-area-inset-bottom) + 268px); }
+      }
       [hidden] { display: none !important; }
     </style>
   </head>

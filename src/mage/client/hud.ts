@@ -6,6 +6,7 @@
  */
 import { EMOTION_COLOR, EMOTION_LABEL, FIELD_EMOTIONS, MAGE, type Emotion } from '../sim/config.js';
 import type { MageHud } from '../sim/game.js';
+import type { InputDevice } from './input.js';
 
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 
@@ -30,7 +31,7 @@ export class Hud {
   private readonly help: HTMLElement;
   private readonly casterBox: HTMLInputElement;
   private last: MageHud | undefined;
-  private pad = false;
+  private device: InputDevice = 'mouse';
   private picks: Emotion[] = [];
 
   constructor(root: HTMLElement, deps: HudDeps) {
@@ -47,7 +48,7 @@ export class Hud {
         <div id="mlog"></div>
       </div>
       <div id="mpanel">
-        <h1>Mage test</h1>
+        <h1 id="mmenu">Mage test</h1>
         <button id="mpick">Pick 3 fields</button>
         <label class="check"><input type="checkbox" id="mcaster" checked /> Enemy drops its fields on you</label>
         <button id="mrestart">Restart (Backspace)</button>
@@ -77,6 +78,11 @@ export class Hud {
     this.casterBox.addEventListener('change', () => deps.setCasterFields(this.casterBox.checked));
     $('mrestart').addEventListener('click', () => deps.restart());
     $('mhelpBtn').addEventListener('click', () => this.toggleHelp());
+    // On a phone the panel folds to its title; a tap opens it.
+    $('mmenu').addEventListener('click', () => $('mpanel').classList.toggle('open'));
+    this.help.addEventListener('click', () => {
+      if (this.device === 'touch') this.help.hidden = true;
+    });
     $('mpick').addEventListener('click', () => this.openPicker());
     $('mpickOk').addEventListener('click', () => {
       if (this.picks.length !== 3) return;
@@ -86,12 +92,16 @@ export class Hud {
     this.renderHelp();
   }
 
-  /** Show the gamepad's button names instead of the keys (the last device used). */
-  setPad(on: boolean): void {
-    if (on === this.pad) return;
-    this.pad = on;
+  /** Name the controls of the last device used: keys, gamepad buttons or touch. */
+  setDevice(d: InputDevice): void {
+    if (d === this.device) return;
+    this.device = d;
     this.renderHelp();
     this.last = undefined;
+  }
+
+  showHelp(): void {
+    this.help.hidden = false;
   }
 
   toggleHelp(): void {
@@ -155,8 +165,21 @@ export class Hud {
       ['Back', 'restart'],
       ['Start', 'this card']
     ];
-    const rows = (this.pad ? pad : kb).map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('');
-    this.help.innerHTML = `<h2>${this.pad ? 'Gamepad' : 'Keyboard and mouse'}</h2><table>${rows}</table>
+    const touch = [
+      ['left thumb', 'touch the arena anywhere: a stick to move'],
+      ['Bolt / Orb', 'cast at once, hold to repeat'],
+      ['Wall / Zone / Arm', 'cast when you let go'],
+      ['drag from a button', 'aim it (a tap aims at the nearest enemy)'],
+      ['field buttons', 'tap drops 4 m along the aim, drag places it (6 m at most)'],
+      ['Dodge / Staff', 'at once (dodge goes along the stick)'],
+      ['Throw', 'throw the weapon (drag at the ally to hand it)'],
+      ['⟲ ⟳ / − +', 'turn the camera / zoom'],
+      ['title, top right', 'menu: fields, restart, this card']
+    ];
+    const list = this.device === 'pad' ? pad : this.device === 'touch' ? touch : kb;
+    const title = this.device === 'pad' ? 'Gamepad' : this.device === 'touch' ? 'Touch' : 'Keyboard and mouse';
+    const rows = list.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('');
+    this.help.innerHTML = `<h2>${title}</h2><table>${rows}</table>
       <p>Drop a field, then cast through it: the first field a Bolt or Orb crosses is what it carries, the second how it lands.
       Wall, Zone and Arm take the field under your aim; dodge and staff hit take the field you stand in. With no field, a cast is plain ghost energy and recovers faster.</p>`;
   }
@@ -170,11 +193,11 @@ export class Hud {
     this.hp.textContent = h.downed ? 'down' : `${Math.ceil(h.hp)}${h.shield >= 1 ? ` +${Math.round(h.shield)}` : ''}`;
     this.recover.style.width = h.recover > 0 ? pct(h.recoverMax - h.recover, h.recoverMax) : '100%';
     this.dodge.style.width = pct(MAGE.dodgeCooldown - h.dodge, MAGE.dodgeCooldown);
-    const keys = this.pad ? ['◀', '▲', '▶'] : ['1', '2', '3'];
+    const keys = this.device === 'pad' ? ['◀', '▲', '▶'] : this.device === 'touch' ? ['', '', ''] : ['1', '2', '3'];
     const live = new Map<Emotion, number>();
     for (const f of h.fields) live.set(f.emo, (live.get(f.emo) ?? 0) + 1);
     this.slots.innerHTML = h.loadout
-      .map((e, i) => `<div class="slot" style="--c:${hex(EMOTION_COLOR[e]!)}"><b>${keys[i]}</b>${EMOTION_LABEL[e]}${live.get(e) ? `<i>${live.get(e)}</i>` : ''}</div>`)
+      .map((e, i) => `<div class="slot" style="--c:${hex(EMOTION_COLOR[e]!)}">${keys[i] ? `<b>${keys[i]}</b>` : ''}${EMOTION_LABEL[e]}${live.get(e) ? `<i>${live.get(e)}</i>` : ''}</div>`)
       .join('');
     this.ground.innerHTML =
       `<span class="dim">on the ground (${h.fields.length}/${MAGE.fieldCap}):</span> ` +

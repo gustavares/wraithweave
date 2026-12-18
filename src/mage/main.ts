@@ -21,6 +21,7 @@ import { DEFAULT_LOADOUT, EMOTION_COLOR, FIELD_EMOTIONS, MA, MAGE, MAGE_ARCHETYP
 import { MageFactory, type MageCommand, type MageHud, type MageWorld } from './sim/game.js';
 import { Hud } from './client/hud.js';
 import { MageInput } from './client/input.js';
+import { TouchControls, wantsTouch } from './client/touch.js';
 import { Marks } from './client/marks.js';
 import { SORCERER_COLOR, SPIRIT_COLOR, sorcererGeometry, spiritGeometry, spiritMaterial } from './client/figures.js';
 
@@ -197,6 +198,8 @@ let mageX = ARENA_ROOM.playerStart.x;
 let mageZ = ARENA_ROOM.playerStart.z;
 let allyX = 0;
 let allyZ = 0;
+/** Living enemies' positions this frame (a touch tap aims at the nearest). */
+const enemies: { x: number; z: number }[] = [];
 const input = new MageInput({
   surface: renderer.inputSurface,
   toWorld: (x, y, out) => renderer.screenToWorld(x, y, out),
@@ -209,6 +212,7 @@ const input = new MageInput({
   },
   mage: () => ({ x: mageX, z: mageZ }),
   allies: () => [{ x: allyX, z: allyZ }],
+  enemies: () => enemies,
   send,
   rotate: (dir) => rig.rotateBy((dir * Math.PI) / 2),
   zoom: (f) => rig.zoomBy(f),
@@ -216,6 +220,21 @@ const input = new MageInput({
   toggleHelp: () => hud.toggleHelp(),
   recover: () => (host.state as MageHud | undefined)?.recover ?? 0
 });
+
+const touch = new TouchControls(document.getElementById('hud')!, {
+  input,
+  surface: renderer.inputSurface,
+  rotate: (dir) => rig.rotateBy((dir * Math.PI) / 2),
+  zoom: (f) => rig.zoomBy(f)
+});
+if (wantsTouch(params)) {
+  touch.setOn(true);
+  // The controls card first, on a phone: tapping it closes it.
+  hud.setDevice('touch');
+  hud.showHelp();
+}
+// A portrait phone starts zoomed out until about 12 m fit across (the field reach is 6 m).
+if (innerHeight > innerWidth) rig.setZoom(Math.min(1, (rig.visibleHeight * rig.zoom * (innerWidth / innerHeight)) / 12), true);
 
 /* ------------------------------------------------------------------ fx */
 let lastView: RenderView | null = null;
@@ -265,11 +284,13 @@ function frame(now: number): void {
   lastView = view;
   const events = host.drainEvents();
   const h = host.state as MageHud | undefined;
-  hud.setPad(input.device === 'pad');
+  hud.setDevice(input.device);
   hud.update(h);
+  touch.update(h?.loadout);
   renderer.consumeEvents(events);
 
   halos.begin(renderer.camera);
+  enemies.length = 0;
   for (let i = 0; i < view.count; i++) {
     const a = view.arch[i]!;
     const x = view.x[i]!;
@@ -281,6 +302,7 @@ function frame(now: number): void {
       allyX = x;
       allyZ = z;
     }
+    if ((a === MA.dummy || a === MA.caster) && view.hp[i]! > 0) enemies.push({ x, z });
     if (a <= MA.caster) {
       const id = view.id[i]!;
       const p = lastPos.get(id);
