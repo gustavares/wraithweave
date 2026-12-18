@@ -37,9 +37,9 @@
  *   (CONFIG.persistence). The debug switch can still change it in play.
  *
  * Entities (`at` is a tile [x, z]):
- * - start, corpse, tree, root, shrub, plate: one floor tile. Exactly one
- *   start. A shrub is a spare life: it revives like a tree and drives
- *   nothing. A plate is pressed while a body is on it and drives bridges and
+ * - start, tree, root, shrub, plate: one floor tile. Exactly one
+ *   start. A shrub is a spare life: it counts toward the cap like a tree and
+ *   drives nothing. A plate is pressed while a body is on it and drives bridges and
  *   gates like a tree or a root (game.ts); it is walkable floor.
  * - bridge: `at` is the near-end tile (the first chasm tile next to the bank
  *   it grows from), `dir` the way it grows across, `length` the tiles it
@@ -48,9 +48,8 @@
  *   its tiles, `facing` the side its front faces (where the player comes
  *   from); north/south runs lie along x, east/west runs along z. Every tile is
  *   floor (the gate makes it solid while closed). At most one exit.
- * No two entities share a tile, except a corpse lying on a plate (the room
- * starts with the plate pressed). Their order in the file matters: lives that
- * rise on the same tick queue in file order.
+ * No two entities share a tile. Their order in the file matters: lives that
+ * come on the same tick queue in file order.
  *
  * Limits: the name is lowercase letters, digits and '-' (it is the file name:
  * `levels/<name>.json`). Each entity type has a most-per-level
@@ -104,7 +103,7 @@ export const TERRAIN = { '#': 'wall', '.': 'floor', '~': 'chasm', ' ': 'void' } 
 export type TerrainGlyph = keyof typeof TERRAIN;
 
 /** Entity types. Append only (a level file names them; the editor lists them in this order). */
-export const ENTITY_TYPES = ['start', 'corpse', 'tree', 'bridge', 'root', 'gate', 'exit', 'shrub', 'plate'] as const;
+export const ENTITY_TYPES = ['start', 'tree', 'bridge', 'root', 'gate', 'exit', 'shrub', 'plate'] as const;
 export type EntityType = (typeof ENTITY_TYPES)[number];
 
 /** North is -z (row 0 is the top), east is +x. */
@@ -138,7 +137,7 @@ export function drives(type: string | undefined, kind: LinkKind): boolean {
  * from this), and the sim sizes its store from the level. parseLevel rejects
  * more; the editor's checks name the extra ones.
  */
-export const LEVEL_LIMITS: Readonly<Record<EntityType, number>> = { start: 1, corpse: 32, tree: 8, bridge: 8, root: 8, gate: 8, exit: 1, shrub: 8, plate: 8 };
+export const LEVEL_LIMITS: Readonly<Record<EntityType, number>> = { start: 1, tree: 8, bridge: 8, root: 8, gate: 8, exit: 1, shrub: 8, plate: 8 };
 
 /**
  * The sizes the forge models draw: the bridge spans exactly 3 tiles, the gate
@@ -156,7 +155,7 @@ export type TilePos = readonly [x: number, z: number];
 
 export interface PointEntity {
   readonly id: string;
-  readonly type: 'start' | 'corpse' | 'tree' | 'root' | 'shrub' | 'plate';
+  readonly type: 'start' | 'tree' | 'root' | 'shrub' | 'plate';
   readonly at: TilePos;
 }
 export interface BridgeEntity {
@@ -224,7 +223,6 @@ export function entityTiles(e: LevelEntity): TilePos[] {
 
 const FIELDS: Readonly<Record<EntityType, readonly string[]>> = {
   start: ['id', 'type', 'at'],
-  corpse: ['id', 'type', 'at'],
   tree: ['id', 'type', 'at'],
   root: ['id', 'type', 'at'],
   shrub: ['id', 'type', 'at'],
@@ -306,8 +304,6 @@ export function parseLevel(json: unknown): Level {
   /** Type of every entity with a valid id and type, even one with other problems (so its links are not reported as dangling too). */
   const typeOf = new Map<string, EntityType>();
   const occupied = new Map<string, { id: string; type: EntityType }>();
-  /** Tiles holding the one pair allowed to share: a corpse lying on a plate. */
-  const shared = new Set<string>();
   if (!Array.isArray(raw.entities)) fail('entities must be a list');
   for (const [i, e] of (Array.isArray(raw.entities) ? raw.entities : []).entries()) {
     if (!isObj(e)) {
@@ -397,14 +393,8 @@ export function parseLevel(json: unknown): Level {
       const key = `${x},${z}`;
       const other = occupied.get(key);
       if (other) {
-        // A corpse may lie on a plate: the one pair that shares a tile.
-        const pair = (other.type === 'plate' && type === 'corpse') || (other.type === 'corpse' && type === 'plate');
-        if (!pair || shared.has(key)) {
-          fail(`${id}: tile ${key} is already taken by ${other.id}${pair ? ' (a plate holds one corpse)' : ''}`);
-          break;
-        }
-        shared.add(key);
-        continue;
+        fail(`${id}: tile ${key} is already taken by ${other.id}`);
+        break;
       }
       occupied.set(key, { id, type });
     }
