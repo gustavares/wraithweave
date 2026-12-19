@@ -18,21 +18,26 @@ import {
   type Vec2,
   type WorldFactory
 } from 'gravemind/core';
-import { ARENA_SPOTS, arenaTilemap } from './arena.js';
+import { ARENA_SPOTS, ENEMY_SPOTS, arenaTilemap, type FoeSpot } from './arena.js';
 import {
   DEFAULT_LOADOUT,
   EMO,
   EMOTION_COLOR,
   EMOTION_LABEL,
+  ENEMY_SETS,
   FIELD_EMOTIONS,
   MAGE,
   MAGE_ARCHETYPES,
   MAGE_VERSION,
   MA,
+  OPPOSITE,
   TEAM,
   UNIT,
   type Emotion,
-  type Finisher
+  type EnemySet,
+  type Family,
+  type Finisher,
+  type MageArchetype
 } from './config.js';
 
 /* ================================================================= types */
@@ -48,9 +53,11 @@ export type MageCommand =
   | Command<'staff', Record<string, never>>
   | Command<'throw', { x: number; z: number }>
   | Command<'loadout', { fields: Emotion[] }>
-  | Command<'casterFields', { on: boolean }>;
+  | Command<'casterFields', { on: boolean }>
+  | Command<'spawn', { set: EnemySet }>;
 
-type Role = 'mage' | 'ally' | 'dummy' | 'caster';
+/** 'foe' is an enemy of a family set: it moves, attacks and falls for good. */
+type Role = 'mage' | 'ally' | 'dummy' | 'caster' | 'foe';
 
 interface Weapon {
   emo: Emotion;
@@ -104,6 +111,38 @@ export interface Unit extends EntityBase {
   swingFlash: number;
   /** Damage dealt this second, for the dummies' floating total. */
   timer: number;
+  /* enemy families (role 'foe'; null for everyone else) */
+  family: Family | null;
+  /** The Unquiet's emotion, or a demon's counter field. */
+  emo: Emotion;
+  /** A demon's name, and whether the mage has read it at its stone. */
+  name: string;
+  named: boolean;
+  /** A boss's hidden heart while it beats (its id), else 0. */
+  heart: number;
+  /** Who it goes for, and where it wants to move (speed included). */
+  target: number;
+  wantX: number;
+  wantZ: number;
+  attackT: number;
+  /** A beast's frenzy (Rage). */
+  frenzyT: number;
+  /** A dark sorcerer's three fields, the next to lay, its timer and the ones on the ground. */
+  fields: Emotion[];
+  cycle: number;
+  fieldT: number;
+  fieldIds: number[];
+  /** The family's mark for the client (frenzy, named, heart revealed). */
+  mark: boolean;
+  /** Fell for good (a foe): left out of everything until it is removed at the end of the tick. */
+  gone: boolean;
+}
+
+/** A demon's name stone: walk up to it to learn the name. */
+interface Stone extends EntityBase {
+  kind: 'stone';
+  demon: number;
+  read: boolean;
 }
 
 /** A field: a team's emotion on the ground (the grave's is neutral and permanent). */
@@ -114,6 +153,8 @@ export interface Field extends EntityBase {
   life: number;
   big: boolean;
   permanent: boolean;
+  /** Taken once with Envy: it cannot be taken back. */
+  stolen: boolean;
 }
 
 interface Shot extends EntityBase {
@@ -182,6 +223,19 @@ export interface MageHud {
   casterFields: boolean;
   /** Times each combo was cast this session. */
   counts: Record<string, number>;
+  /** Which enemies stand in the arena, who is left, and when a wiped-out set comes back. */
+  set: EnemySet;
+  foes: FoeHud[];
+  waveIn: number;
+}
+
+export interface FoeHud {
+  id: number;
+  family: Family;
+  label: string;
+  hp: number;
+  maxHp: number;
+  emo: Emotion;
 }
 
 export interface MageState {
@@ -193,6 +247,9 @@ export interface MageState {
   caster: number;
   dummies: number[];
   units: number[];
+  stones: number[];
+  set: EnemySet;
+  waveT: number;
   /** Field ids per owner, oldest first (the cap of three). */
   ownFields: number[];
   casterOwnFields: number[];
@@ -217,6 +274,8 @@ export interface MageState {
 export type MageWorld = World<MageState, MageCommand>;
 
 const isUnit = (e: EntityBase | undefined): e is Unit => !!e && (e as Unit).kind === 'unit';
+/** No unit: the caster's id once the training cast is cleared. */
+const NONE = -1;
 
 /* ================================================================ setup */
 
@@ -258,11 +317,33 @@ function newUnit(role: Role, x: number, z: number): Omit<Unit, keyof EntityBase>
     swingT: 0,
     hitFlash: 0,
     swingFlash: 0,
-    timer: 0
+    timer: 0,
+    family: null,
+    emo: EMO.none,
+    name: '',
+    named: false,
+    heart: 0,
+    target: NONE,
+    wantX: 0,
+    wantZ: 0,
+    attackT: 0,
+    frenzyT: 0,
+    fields: [],
+    cycle: 0,
+    fieldT: 0,
+    fieldIds: [],
+    mark: false,
+    gone: false
   };
 }
 
-export function createMageWorld(seed: number, loadout: readonly Emotion[] = DEFAULT_LOADOUT): MageWorld {
+function addUnit(world: MageWorld, arch: MageArchetype, role: Role, x: number, z: number, team: number, hp: number, r: number, startHp = hp): Unit {
+  const u = world.spawn<Unit>(arch, x, z, { team, hp: startHp, maxHp: hp, radius: r, cold: newUnit(role, x, z) });
+  world.state.units.push(u.id);
+  return u;
+}
+
+export function createMageWorld(seed: number, loadout: readonly Emotion[] = DEFAULT_LOADOUT, set: EnemySet = 'training'): MageWorld {
   const map = arenaTilemap();
   const state: MageState = {
     map,
@@ -273,6 +354,9 @@ export function createMageWorld(seed: number, loadout: readonly Emotion[] = DEFA
     caster: 0,
     dummies: [],
     units: [],
+    stones: [],
+    set: 'training',
+    waveT: 0,
     ownFields: [],
     casterOwnFields: [],
     moveX: 0,
@@ -293,19 +377,10 @@ export function createMageWorld(seed: number, loadout: readonly Emotion[] = DEFA
     hudT: 0
   };
   const world: MageWorld = new World<MageState, MageCommand>({ seed, archetypes: MAGE_ARCHETYPES, state, capacity: 256 });
-  const add = (arch: 'mage' | 'ally' | 'dummy' | 'caster', role: Role, x: number, z: number, team: number, hp: number, r: number, startHp = hp) => {
-    const u = world.spawn<Unit>(arch, x, z, { team, hp: startHp, maxHp: hp, radius: r, cold: newUnit(role, x, z) });
-    state.units.push(u.id);
-    return u.id;
-  };
   const s = ARENA_SPOTS;
-  state.mage = add('mage', 'mage', s.mage.x, s.mage.z, TEAM.players, MAGE.mageHp, MAGE.mageRadius);
-  state.ally = add('ally', 'ally', s.ally.x, s.ally.z, TEAM.players, MAGE.allyHp, MAGE.allyRadius, MAGE.allyStartHp);
-  for (const d of s.dummies) state.dummies.push(add('dummy', 'dummy', d.x, d.z, TEAM.enemies, MAGE.dummyHp, MAGE.dummyRadius));
-  state.caster = add('caster', 'caster', s.caster.x, s.caster.z, TEAM.enemies, MAGE.dummyHp, MAGE.dummyRadius);
-  // Everyone faces into the room.
+  state.mage = addUnit(world, 'mage', 'mage', s.mage.x, s.mage.z, TEAM.players, MAGE.mageHp, MAGE.mageRadius).id;
+  state.ally = addUnit(world, 'ally', 'ally', s.ally.x, s.ally.z, TEAM.players, MAGE.allyHp, MAGE.allyRadius, MAGE.allyStartHp).id;
   world.store.yaw[world.store.slot(state.mage)] = Math.PI / 2;
-  for (const id of [...state.dummies, state.caster]) world.store.yaw[world.store.slot(id)] = -Math.PI / 2;
   // The grave: a world object with a permanent neutral field (anyone's casts cross it).
   world.spawn('grave', s.grave.x, s.grave.z, { team: TEAM.neutral, radius: 0.5, flags: Flags.IMMOVABLE });
   world.spawn<Field>('field', s.grave.x, s.grave.z, {
@@ -314,12 +389,87 @@ export function createMageWorld(seed: number, loadout: readonly Emotion[] = DEFA
     radius: MAGE.graveRadius,
     hp: 1,
     maxHp: 1,
-    cold: { kind: 'field', emo: MAGE.graveEmotion, owner: 0, life: Infinity, big: false, permanent: true }
+    cold: { kind: 'field', emo: MAGE.graveEmotion, owner: 0, life: Infinity, big: false, permanent: true, stolen: false }
   });
-  giveWards(world);
+  spawnSet(world, set);
   publishHud(world);
   return world;
 }
+
+/* ========================================================== enemy sets */
+
+/** Clear every enemy, hunter, stone, enemy field and enemy spell, then stand up the set asked for. */
+export function spawnSet(world: MageWorld, set: EnemySet): void {
+  const st = world.state;
+  const store = world.store;
+  const gone: number[] = [];
+  for (let i = 0; i < store.count; i++) {
+    const a = store.arch[i]!;
+    const t = store.team[i]!;
+    const permanent = a === MA.field && (store.cold[i] as Field).permanent;
+    if (a === MA.stone || (t !== TEAM.players && t !== TEAM.neutral && !permanent)) gone.push(store.id[i]!);
+    // The Unquiet's dropped fields are neutral but not the grave's: they go too.
+    else if (a === MA.field && t === TEAM.neutral && !permanent) gone.push(store.id[i]!);
+  }
+  for (const id of gone) world.despawn(id);
+  st.units = st.units.filter((id) => store.slot(id) >= 0);
+  st.dummies = [];
+  st.caster = NONE;
+  st.casterOwnFields = [];
+  st.stones = [];
+  st.set = set;
+  st.waveT = 0;
+  if (set === 'training') {
+    const s = ARENA_SPOTS;
+    for (const d of s.dummies) st.dummies.push(addUnit(world, 'dummy', 'dummy', d.x, d.z, TEAM.enemies, MAGE.dummyHp, MAGE.dummyRadius).id);
+    st.caster = addUnit(world, 'caster', 'caster', s.caster.x, s.caster.z, TEAM.enemies, MAGE.dummyHp, MAGE.dummyRadius).id;
+    for (const id of [...st.dummies, st.caster]) store.yaw[store.slot(id)] = -Math.PI / 2;
+    st.casterBolt = MAGE.casterBoltEvery;
+    st.casterField = MAGE.casterFieldEvery;
+    giveWards(world);
+    return;
+  }
+  for (const spot of ENEMY_SPOTS[set]) addFoe(world, spot);
+}
+
+const FAMILY_ARCH: Record<FoeSpot['family'], MageArchetype> = {
+  beast: 'beast',
+  unquiet: 'spirit',
+  demon: 'demon',
+  boss: 'boss',
+  sorcerer: 'caster',
+  hunter: 'hunter'
+};
+
+/** One foe of a family (and its name stone or hidden heart), as a set spawns it; the tests use it alone. */
+export function addFoe(world: MageWorld, spot: FoeSpot): Unit {
+  const st = world.state;
+  const store = world.store;
+  const f = spot.family;
+  const stats = f === 'unquiet' ? MAGE.unquiet : MAGE[f];
+  const team = f === 'hunter' ? TEAM.hunters : TEAM.enemies;
+  const u = addUnit(world, FAMILY_ARCH[f], 'foe', spot.x, spot.z, team, stats.hp, stats.radius);
+  u.family = f;
+  u.emo = spot.emo ?? EMO.none;
+  u.name = spot.name ?? '';
+  u.fields = spot.fields ? [...spot.fields] : [];
+  u.fieldT = MAGE.sorcerer.fieldEvery / 2;
+  u.attackT = 1;
+  store.yaw[u.slot] = -Math.PI / 2;
+  if (spot.stone) {
+    const s = world.spawn<Stone>('stone', spot.stone.x, spot.stone.z, { team: TEAM.neutral, radius: 0.4, flags: Flags.IMMOVABLE, cold: { kind: 'stone', demon: u.id, read: false } });
+    st.stones.push(s.id);
+  }
+  if (spot.heart) {
+    const h = addUnit(world, 'heart', 'foe', spot.heart.x, spot.heart.z, TEAM.enemies, MAGE.boss.heartHp, 0.35);
+    h.family = 'heart';
+    store.flags[h.slot] = store.flags[h.slot]! | Flags.IMMOVABLE;
+    u.heart = h.id;
+  }
+  return u;
+}
+
+const isFoe = (u: Unit) => u.role === 'foe' && !u.gone;
 
 export const MageFactory: WorldFactory<MageWorld> = {
   create: (seed) => createMageWorld(seed),
@@ -361,8 +511,11 @@ function fieldAt(world: MageWorld, x: number, z: number, team: number): Field | 
   return best;
 }
 
-/** Fields a segment crosses, in the order it reaches them (own team and neutral only). */
-function fieldsOnPath(world: MageWorld, x0: number, z0: number, x1: number, z1: number, team: number): Field[] {
+/**
+ * Fields a segment crosses, in the order it reaches them: own team and
+ * neutral ones, or (`foreign`) only other teams' (for Envy to take).
+ */
+function fieldsOnPath(world: MageWorld, x0: number, z0: number, x1: number, z1: number, team: number, foreign = false): Field[] {
   const st = world.store;
   const dx = x1 - x0;
   const dz = z1 - z0;
@@ -371,7 +524,8 @@ function fieldsOnPath(world: MageWorld, x0: number, z0: number, x1: number, z1: 
   for (let i = 0; i < st.count; i++) {
     if (st.arch[i] !== MA.field) continue;
     const t = st.team[i]!;
-    if (t !== team && t !== TEAM.neutral) continue;
+    const own = t === team || t === TEAM.neutral;
+    if (own === foreign) continue;
     const cx = st.x[i]!;
     const cz = st.z[i]!;
     const r = st.radius[i]!;
@@ -439,12 +593,27 @@ function emoColor(e: Emotion): number {
 
 /* ============================================================ combat core */
 
-function hurt(world: MageWorld, target: Unit, amount: number, srcTeam: number, attacker?: Unit, quiet = false): number {
+/**
+ * Damage from `srcTeam` (NONE: from no side, so a frenzied beast can bite its
+ * own pack). `emo` is the emotion the hit carries (ghost when plain): the
+ * families' rules read it.
+ */
+function hurt(world: MageWorld, target: Unit, amount: number, srcTeam: number, attacker?: Unit, quiet = false, emo: Emotion = EMO.none): number {
   const st = world.store;
   const ts = target.slot;
   if (st.team[ts] === srcTeam) return 0;
-  if (target.dodgeT > 0 || target.downedT > 0) return 0;
-  let dmg = amount * (attacker ? attacker.outMul : 1) * target.inMul;
+  if (target.gone || target.dodgeT > 0 || target.downedT > 0) return 0;
+  const fam = familyMul(target, emo);
+  if (fam.feed) {
+    heal(world, target, amount * MAGE.unquiet.feedShare, quiet);
+    if (!quiet) world.emit({ kind: 'text', x: st.x[ts]!, z: st.z[ts]!, text: `fed by ${label(emo)}`, color: emoColor(emo) });
+    return 0;
+  }
+  if (fam.mul <= 0) {
+    if (!quiet) world.emit({ kind: 'text', x: st.x[ts]!, z: st.z[ts]!, text: fam.note, color: 0xb8b0a0 });
+    return 0;
+  }
+  let dmg = amount * fam.mul * (attacker ? attacker.outMul : 1) * target.inMul;
   if (target.vulnT > 0) dmg *= MAGE.vulnerableIn;
   if (target.ward > 0) dmg *= 1 - MAGE.wardReduce;
   if (target.shield > 0) {
@@ -467,6 +636,10 @@ function hurt(world: MageWorld, target: Unit, amount: number, srcTeam: number, a
 function down(world: MageWorld, u: Unit): void {
   const st = world.store;
   const s = u.slot;
+  if (u.role === 'foe') {
+    fall(world, u);
+    return;
+  }
   if (u.role === 'mage') {
     st.hp[s] = 0;
     u.downedT = MAGE.downedTime;
@@ -487,7 +660,7 @@ function down(world: MageWorld, u: Unit): void {
 function heal(world: MageWorld, u: Unit, amount: number, quiet = false): void {
   const st = world.store;
   const s = u.slot;
-  if (u.downedT > 0) return;
+  if (u.downedT > 0 || u.gone) return;
   if (u.noHeal) {
     if (!quiet) world.emit({ kind: 'text', x: st.x[s]!, z: st.z[s]!, text: 'no healing', color: 0xffd86b });
     return;
@@ -549,7 +722,7 @@ function clearBuffs(u: Unit): boolean {
 
 /** Envy: take one buff from `from` and give it to `to` (ward, then shield, then empower). */
 function stealBuff(world: MageWorld, from: Unit, to: Unit | undefined): boolean {
-  if (from.buffSafe) return false;
+  if (from.buffSafe || !touched(from, EMO.envy)) return false;
   const st = world.store;
   let what = '';
   if (from.ward > 0) {
@@ -576,7 +749,7 @@ function enemiesNear(world: MageWorld, x: number, z: number, r: number, team: nu
   const out: Unit[] = [];
   for (const id of world.state.units) {
     const u = unit(world, id);
-    if (!u || teamOf(world, u) === team) continue;
+    if (!u || u.gone || teamOf(world, u) === team) continue;
     const s = u.slot;
     const dx = world.store.x[s]! - x;
     const dz = world.store.z[s]! - z;
@@ -590,7 +763,7 @@ function alliesNear(world: MageWorld, x: number, z: number, r: number, team: num
   const out: Unit[] = [];
   for (const id of world.state.units) {
     const u = unit(world, id);
-    if (!u || teamOf(world, u) !== team) continue;
+    if (!u || u.gone || teamOf(world, u) !== team) continue;
     const s = u.slot;
     const dx = world.store.x[s]! - x;
     const dz = world.store.z[s]! - z;
@@ -628,17 +801,18 @@ function applyCarried(
     return 0;
   }
   let dmg = base * power;
-  if (emo === EMO.rage) {
-    dmg *= MAGE.rageMul;
-    target.vulnT = Math.max(target.vulnT, MAGE.vulnerableTime * dur);
-  }
-  const dealt = hurt(world, target, dmg, team, owner);
+  if (emo === EMO.rage) dmg *= MAGE.rageMul;
+  const dealt = hurt(world, target, dmg, team, owner, false, emo);
+  // The families' rules: some shrug off what a hit carries, or feed on it.
+  if (!touched(target, emo)) return dealt;
   switch (emo) {
+    case EMO.rage:
+      target.vulnT = Math.max(target.vulnT, MAGE.vulnerableTime * dur);
+      enrage(world, target);
+      break;
     case EMO.fear:
       knock(world, target, fromX, fromZ, MAGE.fearKnock * power);
-      target.fleeT = Math.max(target.fleeT, MAGE.fearFlee * dur);
-      target.fleeX = fromX;
-      target.fleeZ = fromZ;
+      scare(world, target, fromX, fromZ, MAGE.fearFlee * dur);
       break;
     case EMO.grief:
       slow(target, MAGE.griefSlowHit, MAGE.griefSlowTime * dur);
@@ -652,6 +826,158 @@ function applyCarried(
       break;
   }
   return dealt;
+}
+
+/* ======================================================= family rules */
+
+/**
+ * How much of a hit carrying `emo` reaches this body (the families' rules,
+ * Gus 2026-12-18): the Unquiet feed on their own emotion and take extra from
+ * its opposite; demons take only their counter (more once named), and a boss
+ * nothing while its heart beats; witch hunters resist anything with an
+ * emotion. Everyone else takes it at face value.
+ */
+function familyMul(u: Unit, emo: Emotion): { mul: number; feed: boolean; note: string } {
+  switch (u.family) {
+    case 'unquiet':
+      if (emo !== EMO.none && emo === u.emo) return { mul: 0, feed: true, note: '' };
+      if (emo !== EMO.none && emo === OPPOSITE[u.emo]) return { mul: MAGE.unquiet.oppositeMul, feed: false, note: '' };
+      return { mul: 1, feed: false, note: '' };
+    case 'demon':
+    case 'boss':
+      if (u.heart) return { mul: 0, feed: false, note: 'its heart is elsewhere' };
+      if (emo === EMO.none || emo !== u.emo) return { mul: MAGE.demon.chip, feed: false, note: 'shrugs it off' };
+      return { mul: u.named ? MAGE.demon.namedMul : 1, feed: false, note: '' };
+    case 'hunter':
+      return emo === EMO.none ? { mul: 1, feed: false, note: '' } : { mul: MAGE.hunter.resist, feed: false, note: 'resists' };
+    default:
+      return { mul: 1, feed: false, note: '' };
+  }
+}
+
+/** Whether a hit's or a field's effects (slow, flee, steal, knockback...) reach this body. */
+function touched(u: Unit, emo: Emotion): boolean {
+  switch (u.family) {
+    case 'unquiet':
+      return emo === EMO.none || emo !== u.emo;
+    case 'demon':
+    case 'boss':
+      return !u.heart && emo !== EMO.none && emo === u.emo;
+    case 'hunter':
+      return emo === EMO.none;
+    default:
+      return true;
+  }
+}
+
+/** Rage on a beast: a frenzy that bites whatever is nearest, its own pack included. */
+function enrage(world: MageWorld, u: Unit): void {
+  if (u.family !== 'beast' || u.gone) return;
+  if (u.frenzyT <= 0) world.emit({ kind: 'text', x: world.store.x[u.slot]!, z: world.store.z[u.slot]!, text: 'frenzy', color: emoColor(EMO.rage) });
+  u.frenzyT = MAGE.beast.frenzyTime;
+}
+
+/** Fear: flee from a point. On a beast the whole pack near it scatters, each its own way. */
+function scare(world: MageWorld, u: Unit, fromX: number, fromZ: number, t: number): void {
+  if (!touched(u, EMO.fear)) return;
+  u.fleeT = Math.max(u.fleeT, t);
+  u.fleeX = fromX;
+  u.fleeZ = fromZ;
+  if (u.family !== 'beast') return;
+  const store = world.store;
+  const ux0 = store.x[u.slot]!;
+  const uz0 = store.z[u.slot]!;
+  let k = 0;
+  for (const id of world.state.units) {
+    const b = unit(world, id);
+    if (!b || b.gone || b.family !== 'beast') continue;
+    const bx = store.x[b.slot]!;
+    const bz = store.z[b.slot]!;
+    if (Math.hypot(bx - ux0, bz - uz0) > MAGE.beast.packReach) continue;
+    // Away from the scare, each turned a little further to one side or the other.
+    let dx = bx - fromX;
+    let dz = bz - fromZ;
+    const d = Math.hypot(dx, dz) || 1;
+    dx /= d;
+    dz /= d;
+    const side = k % 2 === 0 ? 1 : -1;
+    const a = side * MAGE.beast.scatterSpread * Math.ceil(k / 2);
+    const rx = dx * Math.cos(a) - dz * Math.sin(a);
+    const rz = dx * Math.sin(a) + dz * Math.cos(a);
+    // Flee from a point just behind it along the turned direction.
+    b.fleeX = bx - rx;
+    b.fleeZ = bz - rz;
+    b.fleeT = Math.max(b.fleeT, MAGE.beast.scatterTime);
+    b.frenzyT = 0;
+    k++;
+  }
+  if (k > 1) world.emit({ kind: 'text', x: ux0, z: uz0, text: 'the pack scatters', color: emoColor(EMO.fear) });
+}
+
+/** A knockback from Fear (staff, scythe, walls, landings): on a beast it scatters the pack too. */
+function knockFear(world: MageWorld, u: Unit, fromX: number, fromZ: number, distance: number): void {
+  if (!touched(u, EMO.fear)) return;
+  knock(world, u, fromX, fromZ, distance);
+  if (u.family === 'beast') scare(world, u, fromX, fromZ, MAGE.fearFlee);
+}
+
+/** A foe falls for good: the Unquiet leave their emotion behind; a heart frees its boss. */
+function fall(world: MageWorld, u: Unit): void {
+  if (u.gone) return;
+  const store = world.store;
+  const st = world.state;
+  const s = u.slot;
+  const x = store.x[s]!;
+  const z = store.z[s]!;
+  u.gone = true;
+  u.downedT = Infinity;
+  u.arm = null;
+  store.hp[s] = 0;
+  store.flags[s] = store.flags[s]! | Flags.DEAD;
+  world.emit({ kind: 'burst', x, z, color: u.family === 'unquiet' ? emoColor(u.emo) : 0xffffff, count: 30, speed: 5 });
+  if (u.family === 'unquiet' && u.emo !== EMO.none) {
+    // Its emotion stays where it fell: a neutral field anyone can weave.
+    world.spawn<Field>('field', x, z, {
+      team: TEAM.neutral,
+      state: u.emo,
+      radius: MAGE.fieldRadius,
+      hp: MAGE.unquiet.dropLife,
+      maxHp: MAGE.unquiet.dropLife,
+      flags: Flags.IMMOVABLE | Flags.NO_SEPARATE,
+      cold: { kind: 'field', emo: u.emo, owner: 0, life: MAGE.unquiet.dropLife, big: false, permanent: false, stolen: false }
+    });
+    world.emit({ kind: 'text', x, z, text: `${label(u.emo)} left behind`, color: emoColor(u.emo) });
+  } else if (u.family === 'heart') {
+    for (const id of st.units) {
+      const b = unit(world, id);
+      if (b && b.heart === u.id) {
+        b.heart = 0;
+        world.emit({ kind: 'text', x: store.x[b.slot]!, z: store.z[b.slot]!, text: 'its heart is broken', color: 0xffffff });
+      }
+    }
+    world.emit({ kind: 'text', x, z, text: 'heart broken', color: 0xff6a6a });
+  } else world.emit({ kind: 'text', x, z, text: 'falls', color: 0xffffff });
+}
+
+/** The units a foe (or the armed ally) may go for: the other sides' bodies, never a hidden heart. */
+function nearestTarget(world: MageWorld, u: Unit, anyone: boolean): Unit | undefined {
+  const store = world.store;
+  const x = store.x[u.slot]!;
+  const z = store.z[u.slot]!;
+  const team = store.team[u.slot]!;
+  let best: Unit | undefined;
+  let bd = Infinity;
+  for (const id of world.state.units) {
+    const t = unit(world, id);
+    if (!t || t === u || t.gone || t.downedT > 0 || t.family === 'heart') continue;
+    if (!anyone && store.team[t.slot] === team) continue;
+    const d = Math.hypot(store.x[t.slot]! - x, store.z[t.slot]! - z);
+    if (d < bd) {
+      bd = d;
+      best = t;
+    }
+  }
+  return best;
 }
 
 /* ================================================================ casting */
@@ -669,7 +995,8 @@ function startRecovery(world: MageWorld, u: Unit, shape: keyof typeof MAGE.recov
   st.recoverMax = st.recover;
 }
 
-function fireShot(world: MageWorld, caster: Unit, shape: 'bolt' | 'orb', tx: number, tz: number): void {
+/** A bolt or orb toward a point. `carry`: an emotion it starts with (an Unquiet spirit's own). */
+function fireShot(world: MageWorld, caster: Unit, shape: 'bolt' | 'orb', tx: number, tz: number, carry: Emotion = EMO.none): void {
   const store = world.store;
   const team = teamOf(world, caster);
   const x = store.x[caster.slot]!;
@@ -690,8 +1017,9 @@ function fireShot(world: MageWorld, caster: Unit, shape: 'bolt' | 'orb', tx: num
     team,
     radius: r,
     yaw: Math.atan2(dx, dz),
+    state: carry,
     flags: Flags.PROJECTILE | Flags.NO_SEPARATE,
-    cold: { kind: 'shot', shape, owner: caster.id, vx: dx * speed, vz: dz * speed, left: range, emo: EMO.none, land: EMO.none, crossed: [], mul: takeEmpower(caster), weapon: EMO.none }
+    cold: { kind: 'shot', shape, owner: caster.id, vx: dx * speed, vz: dz * speed, left: range, emo: carry, land: EMO.none, crossed: carry ? [NONE] : [], mul: takeEmpower(caster), weapon: EMO.none }
   });
   store.yaw[caster.slot] = Math.atan2(dx, dz);
   startRecovery(world, caster, shape, crossed);
@@ -766,7 +1094,7 @@ function castZone(world: MageWorld, u: Unit, tx: number, tz: number): void {
       hp: MAGE.bigFieldLife,
       maxHp: MAGE.bigFieldLife,
       flags: Flags.IMMOVABLE | Flags.NO_SEPARATE,
-      cold: { kind: 'field', emo: f.emo, owner: u.id, life: MAGE.bigFieldLife, big: true, permanent: false }
+      cold: { kind: 'field', emo: f.emo, owner: u.id, life: MAGE.bigFieldLife, big: true, permanent: false, stolen: false }
     });
     world.emit({ kind: 'burst', x: p.x, z: p.z, color: emoColor(f.emo), count: 30, speed: 3 });
   } else {
@@ -828,17 +1156,20 @@ function swing(world: MageWorld, u: Unit): void {
     const d = Math.hypot(dx, dz);
     if (d > 0.3 && (dx * fx + dz * fz) / d < Math.cos(MAGE.staffArc)) continue;
     hitAny = true;
-    hurt(world, t, damage, team, u);
-    if (primed) slow(t, MAGE.griefSlowHit, MAGE.griefSlowTime);
+    hurt(world, t, damage, team, u, false, emo);
+    if (primed && touched(t, EMO.grief)) slow(t, MAGE.griefSlowHit, MAGE.griefSlowTime);
     if (arm) weaponEffect(world, arm.emo, u, t, x, z, last ? MAGE.armStrong : 1);
-    else {
+    else if (touched(t, emo)) {
       switch (emo) {
         case EMO.none:
-        case EMO.rage:
           knock(world, t, x, z, MAGE.staffKnock);
           break;
+        case EMO.rage:
+          knock(world, t, x, z, MAGE.staffKnock);
+          enrage(world, t);
+          break;
         case EMO.fear:
-          knock(world, t, x, z, MAGE.staffFearKnock);
+          knockFear(world, t, x, z, MAGE.staffFearKnock);
           break;
         case EMO.grief:
           slow(t, MAGE.griefSlowHit, MAGE.griefSlowTime);
@@ -853,6 +1184,8 @@ function swing(world: MageWorld, u: Unit): void {
     }
   }
   if (!arm && emo === EMO.hope && hitAny) heal(world, u, MAGE.staffHopeHeal);
+  // The Loom reversal: a staff hit sends an enemy spell in reach back where it came from, as its opposite.
+  if (!arm) reverseSpells(world, u, x, z, fx, fz, reach);
   u.swingFlash = 0.15;
   world.emit({ kind: 'custom', type: 'swing', data: { x, z, yaw, reach, emo, armed: !!arm } });
   if (arm) {
@@ -872,15 +1205,63 @@ function swing(world: MageWorld, u: Unit): void {
   }
 }
 
+/**
+ * The Loom reversal (my reading of the reference: a spell sent back the way
+ * it came turns into its opposite): enemy bolts and orbs within a staff hit's
+ * reach and arc fly back at whoever cast them, now the swinger's, carrying
+ * the opposite emotion and landing as the opposite too.
+ */
+function reverseSpells(world: MageWorld, u: Unit, x: number, z: number, fx: number, fz: number, reach: number): void {
+  const store = world.store;
+  const team = store.team[u.slot]!;
+  for (let i = 0; i < store.count; i++) {
+    const a = store.arch[i]!;
+    if ((a !== MA.bolt && a !== MA.orb) || store.team[i] === team) continue;
+    const dx = store.x[i]! - x;
+    const dz = store.z[i]! - z;
+    const d = Math.hypot(dx, dz);
+    if (d > reach + store.radius[i]!) continue;
+    if (d > 0.3 && (dx * fx + dz * fz) / d < Math.cos(MAGE.staffArc)) continue;
+    const sh = store.cold[i] as Shot;
+    if (sh.left <= 0) continue;
+    // Back at its caster if it still stands, else straight back.
+    const from = unit(world, sh.owner);
+    let vx = -sh.vx;
+    let vz = -sh.vz;
+    if (from && !from.gone) {
+      vx = store.x[from.slot]! - store.x[i]!;
+      vz = store.z[from.slot]! - store.z[i]!;
+    }
+    const l = Math.hypot(vx, vz) || 1;
+    sh.vx = (vx / l) * MAGE.reverseSpeed;
+    sh.vz = (vz / l) * MAGE.reverseSpeed;
+    sh.left = MAGE.reverseRange;
+    sh.owner = u.id;
+    sh.emo = OPPOSITE[sh.emo];
+    sh.land = OPPOSITE[sh.land];
+    sh.crossed = sh.land ? [NONE, NONE] : sh.emo ? [NONE] : [];
+    store.team[i] = team;
+    store.state[i] = sh.emo | (sh.land << 4);
+    store.yaw[i] = Math.atan2(sh.vx, sh.vz);
+    world.emit({ kind: 'text', x: store.x[i]!, z: store.z[i]!, text: sh.emo ? `reversed: ${label(sh.emo)}` : 'reversed', color: emoColor(sh.emo) });
+    world.emit({ kind: 'burst', x: store.x[i]!, z: store.z[i]!, color: emoColor(sh.emo), count: 14, speed: 3 });
+    logCast(world, team, 'staff', sh.emo, sh.land, 'Loom reversal');
+  }
+}
+
 /** What each Arm weapon adds to a hit (its first pass, from the page's grid). */
 function weaponEffect(world: MageWorld, emo: Emotion, holder: Unit, t: Unit, x: number, z: number, power: number): void {
+  if (!touched(t, emo)) return;
   switch (emo) {
     case EMO.none:
-    case EMO.rage:
       knock(world, t, x, z, MAGE.staffKnock * power);
       break;
+    case EMO.rage:
+      knock(world, t, x, z, MAGE.staffKnock * power);
+      enrage(world, t);
+      break;
     case EMO.fear:
-      knock(world, t, x, z, MAGE.scytheKnock * power);
+      knockFear(world, t, x, z, MAGE.scytheKnock * power);
       break;
     case EMO.grief:
       slow(t, MAGE.griefSlowHit, MAGE.griefSlowTime * power);
@@ -959,7 +1340,7 @@ function dropWeapon(world: MageWorld, u: Unit): void {
   const z = store.z[u.slot]!;
   const dmg = weaponInfo(arm.emo).damage * MAGE.armStrong;
   for (const t of enemiesNear(world, x, z, MAGE.dropBurst, team)) {
-    hurt(world, t, dmg, team, u);
+    hurt(world, t, dmg, team, u, false, arm.emo);
     weaponEffect(world, arm.emo, u, t, x, z, MAGE.armStrong);
   }
   world.emit({ kind: 'burst', x, z, color: emoColor(arm.emo), count: 30, speed: 4 });
@@ -996,10 +1377,9 @@ function dodge(world: MageWorld, u: Unit, dirX: number, dirZ: number): void {
       break;
     case EMO.fear:
       for (const t of enemiesNear(world, x, z, MAGE.dodgeFearReach, team)) {
+        if (!touched(t, EMO.fear)) continue;
         knock(world, t, x, z, MAGE.dodgeFearKnock);
-        t.fleeT = Math.max(t.fleeT, MAGE.fearFlee);
-        t.fleeX = x;
-        t.fleeZ = z;
+        scare(world, t, x, z, MAGE.fearFlee);
       }
       break;
     case EMO.grief:
@@ -1042,7 +1422,7 @@ function dropField(world: MageWorld, u: Unit, emo: Emotion, tx: number, tz: numb
     hp: MAGE.fieldLife,
     maxHp: MAGE.fieldLife,
     flags: Flags.IMMOVABLE | Flags.NO_SEPARATE,
-    cold: { kind: 'field', emo, owner: u.id, life: MAGE.fieldLife, big: false, permanent: false }
+    cold: { kind: 'field', emo, owner: u.id, life: MAGE.fieldLife, big: false, permanent: false, stolen: false }
   });
   list.push(f.id);
   // Cap of three per player: the newest replaces the oldest (Gus, 2026-12-15).
@@ -1072,11 +1452,16 @@ export function stepMage(world: MageWorld, dt: number): void {
   standing(world, dt);
   timers(world, dt);
   enemyCaster(world, dt);
+  foesAct(world, dt);
   allyAct(world, dt);
   moveUnits(world, dt);
   moveShots(world, dt);
   wallsAndZones(world, dt);
+  huntersErase(world);
+  envyTakesFields(world);
   fieldsAge(world, dt);
+  pruneFallen(world);
+  waves(world, dt);
   st.hudT -= dt;
   if (st.hudT <= 0) {
     st.hudT = 0.05;
@@ -1111,6 +1496,11 @@ function readCommands(world: MageWorld, mage: Unit): void {
       case 'casterFields':
         st.casterFields = !!(cmd.data as { on: boolean }).on;
         break;
+      case 'spawn': {
+        const set = (cmd.data as { set: EnemySet }).set;
+        if (ENEMY_SETS.includes(set)) spawnSet(world, set);
+        break;
+      }
     }
     if (mage.downedT > 0) continue;
     switch (cmd.type) {
@@ -1167,7 +1557,6 @@ function standing(world: MageWorld, dt: number): void {
   for (let i = 0; i < store.count; i++) {
     if (store.arch[i] !== MA.field) continue;
     const fteam = store.team[i]!;
-    if (fteam === TEAM.neutral) continue; // world-object fields are sources only
     const f = store.cold[i] as Field;
     const fx = store.x[i]!;
     const fz = store.z[i]!;
@@ -1179,11 +1568,27 @@ function standing(world: MageWorld, dt: number): void {
       const dx = store.x[s]! - fx;
       const dz = store.z[s]! - fz;
       if (dx * dx + dz * dz > r * r) continue;
+      // The Unquiet feel every field of their emotion or its opposite, whoever owns it (world ones too).
+      if (u.family === 'unquiet' && f.emo === u.emo) {
+        heal(world, u, MAGE.unquiet.feedPerSec * dt, true);
+        continue;
+      }
+      if (u.family === 'unquiet' && f.emo === OPPOSITE[u.emo]) {
+        hurt(world, u, MAGE.unquiet.oppositeDrain * dt, NONE, undefined, true);
+        continue;
+      }
+      if (fteam === TEAM.neutral) continue; // world-object fields are sources only
       const ally = store.team[s] === fteam;
+      // Enemy sides reach only those the family rules let them (demons, witch hunters).
+      if (!ally && !touched(u, f.emo)) continue;
+      if (u.family === 'hunter') continue;
       switch (f.emo) {
         case EMO.rage:
           if (ally) u.outMul = MAGE.rageOut;
-          else u.inMul = MAGE.rageIn;
+          else {
+            u.inMul = MAGE.rageIn;
+            enrage(world, u);
+          }
           break;
         case EMO.fear:
           if (ally) u.knockMul = MAGE.fearKnockAlly;
@@ -1192,13 +1597,14 @@ function standing(world: MageWorld, dt: number): void {
             const push = MAGE.fearPush * dt * (u.role === 'caster' ? 0.5 : 1);
             store.x[s] = store.x[s]! + (dx / d) * push;
             store.z[s] = store.z[s]! + (dz / d) * push;
+            if (u.family === 'beast' && u.fleeT <= 0) scare(world, u, fx, fz, MAGE.fearFlee);
           }
           break;
         case EMO.grief:
           if (ally) u.slowImmune = true;
           else {
             slow(u, MAGE.griefSlow, 0.1);
-            hurt(world, u, MAGE.griefDrain * dt, fteam, undefined, true);
+            hurt(world, u, MAGE.griefDrain * dt, fteam, undefined, true, EMO.grief);
           }
           break;
         case EMO.hope:
@@ -1257,10 +1663,11 @@ function timers(world: MageWorld, dt: number): void {
     }
     if (u.drainT > 0) {
       u.drainT -= dt;
-      hurt(world, u, u.drainDps * dt, teamOf(world, u) === TEAM.players ? TEAM.enemies : TEAM.players, undefined, true);
+      hurt(world, u, u.drainDps * dt, teamOf(world, u) === TEAM.players ? TEAM.enemies : TEAM.players, undefined, true, EMO.grief);
       if (u.drainT <= 0) u.drainDps = 0;
     }
     if (u.dodgeT > 0) u.dodgeT -= dt;
+    if (u.frenzyT > 0) u.frenzyT -= dt;
     u.hitFlash = Math.max(0, u.hitFlash - dt);
     u.swingFlash = Math.max(0, u.swingFlash - dt);
     if (u.arm) {
@@ -1287,6 +1694,7 @@ function timers(world: MageWorld, dt: number): void {
     if (u.slowT > 0) bits |= UNIT.SLOWED;
     if (u.fleeT > 0) bits |= UNIT.FLEEING;
     if (u.swingFlash > 0) bits |= UNIT.SWING;
+    if (u.mark) bits |= UNIT.MARK;
     store.state[s] = bits;
     if (u.downedT > 0) store.flags[s] = store.flags[s]! | Flags.DEAD;
     else store.flags[s] = store.flags[s]! & ~Flags.DEAD;
@@ -1296,10 +1704,10 @@ function timers(world: MageWorld, dt: number): void {
 /** The enemy caster: a plain bolt at the mage, and (when on) one of its fields under the mage. */
 function enemyCaster(world: MageWorld, dt: number): void {
   const st = world.state;
-  const c = unit(world, st.caster)!;
+  const c = st.caster === NONE ? undefined : unit(world, st.caster);
   const m = unit(world, st.mage)!;
   const store = world.store;
-  if (m.downedT > 0) return;
+  if (!c || m.downedT > 0) return;
   const mx = ux(world, m);
   const mz = uz(world, m);
   const d = Math.hypot(mx - ux(world, c), mz - uz(world, c));
@@ -1318,6 +1726,123 @@ function enemyCaster(world: MageWorld, dt: number): void {
     // A training aid: it lands under the mage wherever the mage is.
     dropField(world, c, emo, mx, mz, st.casterOwnFields, Infinity);
     world.emit({ kind: 'text', x: mx, z: mz, text: `enemy ${label(emo)}`, color: emoColor(emo) });
+  }
+}
+
+/**
+ * The family sets' simple behaviour, enough to test each rule: everyone goes
+ * for the nearest body of another side (witch hunters are a side of their
+ * own, so they fight everyone, and everyone fights them). Beasts, demons and
+ * hunters close in and strike; a boss smashes all around it; the Unquiet and
+ * dark sorcerers keep their distance and cast, the sorcerers laying their own
+ * fields under their target to cast through.
+ */
+function foesAct(world: MageWorld, dt: number): void {
+  const st = world.state;
+  const store = world.store;
+  const mage = unit(world, st.mage)!;
+  const mx = store.x[mage.slot]!;
+  const mz = store.z[mage.slot]!;
+  // Name stones: walk up to one to learn its demon's name.
+  for (const sid of st.stones) {
+    const s = store.slot(sid);
+    if (s < 0) continue;
+    const stone = store.cold[s] as Stone;
+    if (stone.read || mage.downedT > 0) continue;
+    if (Math.hypot(store.x[s]! - mx, store.z[s]! - mz) > MAGE.demon.nameReach + MAGE.mageRadius) continue;
+    stone.read = true;
+    store.state[s] = 1;
+    const d = unit(world, stone.demon);
+    if (d && !d.gone) {
+      d.named = true;
+      world.emit({ kind: 'text', x: store.x[s]!, z: store.z[s]!, text: `${d.name}: ${label(d.emo)} binds it`, color: emoColor(d.emo) });
+    }
+  }
+  for (const id of st.units) {
+    const u = unit(world, id)!;
+    if (!isFoe(u)) continue;
+    const s = u.slot;
+    const x = store.x[s]!;
+    const z = store.z[s]!;
+    u.wantX = u.wantZ = 0;
+    if (u.family === 'heart') {
+      u.mark = store.hp[s]! < store.maxHp[s]! || (mage.downedT <= 0 && Math.hypot(mx - x, mz - z) <= MAGE.boss.heartReveal);
+      continue;
+    }
+    u.mark = u.family === 'beast' ? u.frenzyT > 0 : u.named;
+    u.attackT -= dt;
+    const frenzy = u.family === 'beast' && u.frenzyT > 0;
+    const t = nearestTarget(world, u, frenzy);
+    u.target = t ? t.id : NONE;
+    if (!t) continue;
+    const tx = store.x[t.slot]!;
+    const tz = store.z[t.slot]!;
+    let dx = tx - x;
+    let dz = tz - z;
+    const d = Math.hypot(dx, dz) || 1;
+    dx /= d;
+    dz /= d;
+    store.yaw[s] = Math.atan2(dx, dz);
+    const busy = u.fleeT > 0 || u.knockT > 0;
+    const gap = d - store.radius[s]! - store.radius[t.slot]!;
+    switch (u.family) {
+      case 'beast':
+      case 'demon':
+      case 'boss':
+      case 'hunter': {
+        const f = MAGE[u.family];
+        const reach = f.reach;
+        const speed = f.speed * (frenzy ? MAGE.beast.frenzySpeed : 1);
+        if (gap > reach * 0.7) {
+          u.wantX = dx * speed;
+          u.wantZ = dz * speed;
+        }
+        if (busy || gap > reach || u.attackT > 0) break;
+        u.attackT = u.family === 'beast' ? MAGE.beast.every : u.family === 'demon' ? MAGE.demon.every : u.family === 'boss' ? MAGE.boss.every : MAGE.hunter.every;
+        u.swingFlash = 0.15;
+        world.emit({ kind: 'custom', type: 'swing', data: { x, z, yaw: store.yaw[s]!, reach: reach + store.radius[s]!, emo: EMO.none, armed: false } });
+        if (u.family === 'boss') {
+          // A smash: everyone of another side around it.
+          for (const v of enemiesNear(world, x, z, reach + store.radius[s]!, store.team[s]!)) if (v.family !== 'heart') hurt(world, v, MAGE.boss.smash, store.team[s]!, u);
+        } else {
+          const dmg = u.family === 'beast' ? MAGE.beast.bite * (frenzy ? MAGE.beast.frenzyBite : 1) : u.family === 'demon' ? MAGE.demon.claw : MAGE.hunter.cut;
+          // A frenzied beast bites its own pack too: damage from no side.
+          hurt(world, t, dmg, store.team[t.slot] === store.team[s] ? NONE : store.team[s]!, u);
+        }
+        break;
+      }
+      case 'unquiet':
+      case 'sorcerer': {
+        const f = u.family === 'unquiet' ? MAGE.unquiet : MAGE.sorcerer;
+        if (d > f.keepAt + 0.5) {
+          u.wantX = dx * f.speed;
+          u.wantZ = dz * f.speed;
+        } else if (d < f.keepAt - 1.5) {
+          u.wantX = -dx * f.speed;
+          u.wantZ = -dz * f.speed;
+        }
+        if (busy) break;
+        if (u.family === 'unquiet') {
+          if (u.attackT <= 0 && d <= MAGE.unquiet.shotRange) {
+            u.attackT = MAGE.unquiet.shotEvery;
+            fireShot(world, u, 'bolt', tx, tz, u.emo);
+          }
+        } else {
+          if (u.attackT <= 0 && d <= MAGE.sorcerer.range) {
+            u.attackT = MAGE.sorcerer.boltEvery;
+            fireShot(world, u, 'bolt', tx, tz);
+          }
+          u.fieldT -= dt;
+          if (u.fieldT <= 0 && d <= MAGE.sorcerer.range && u.fields.length) {
+            u.fieldT = MAGE.sorcerer.fieldEvery;
+            const emo = u.fields[u.cycle % u.fields.length]!;
+            u.cycle++;
+            dropField(world, u, emo, tx, tz, u.fieldIds, MAGE.sorcerer.range);
+          }
+        }
+        break;
+      }
+    }
   }
 }
 
@@ -1366,18 +1891,13 @@ function moveUnits(world: MageWorld, dt: number): void {
     } else if (u.role === 'mage') {
       vx = st.moveX * MAGE.mageSpeed * slowK;
       vz = st.moveZ * MAGE.mageSpeed * slowK;
+    } else if (u.role === 'foe') {
+      vx = u.wantX * slowK;
+      vz = u.wantZ * slowK;
     } else if (u.role === 'ally' && u.arm) {
-      // Walk to the nearest enemy dummy.
-      let best: Unit | undefined;
-      let bd = Infinity;
-      for (const did of st.dummies) {
-        const t = unit(world, did)!;
-        const dd = Math.hypot(ux(world, t) - store.x[s]!, uz(world, t) - store.z[s]!);
-        if (dd < bd) {
-          bd = dd;
-          best = t;
-        }
-      }
+      // Walk to the nearest enemy.
+      const best = nearestTarget(world, u, false);
+      const bd = best ? Math.hypot(ux(world, best) - store.x[s]!, uz(world, best) - store.z[s]!) : Infinity;
       if (best && bd > weaponInfo(u.arm.emo).reach * 0.8) {
         const dx = ux(world, best) - store.x[s]!;
         const dz = uz(world, best) - store.z[s]!;
@@ -1429,7 +1949,7 @@ function moveUnits(world: MageWorld, dt: number): void {
     for (let b = a + 1; b < st.units.length; b++) {
       const ua = unit(world, st.units[a]!)!;
       const ub = unit(world, st.units[b]!)!;
-      if (ua.downedT > 0 || ub.downedT > 0) continue;
+      if (ua.downedT > 0 || ub.downedT > 0 || ua.family === 'heart' || ub.family === 'heart') continue;
       const sa = ua.slot;
       const sb = ub.slot;
       const dx = store.x[sb]! - store.x[sa]!;
@@ -1508,6 +2028,10 @@ function moveShots(world: MageWorld, dt: number): void {
         store.state[i] = sh.emo | (sh.land << 4);
         world.emit({ kind: 'burst', x: x1, z: z1, color: emoColor(f.emo), count: 6, speed: 1.5, life: 0.4 });
       }
+    }
+    // A spell carrying Envy takes the other side's fields it passes through (the dark sorcerers' rule).
+    if (sh.shape !== 'weapon' && (sh.emo === EMO.envy || sh.land === EMO.envy)) {
+      for (const f of fieldsOnPath(world, x0, z0, x1, z1, team, true)) takeField(world, f, team, sh.owner);
     }
     const r = store.radius[i]!;
     let hit: { x: number; z: number; u?: Unit } | undefined;
@@ -1589,7 +2113,7 @@ function land(world: MageWorld, sh: Shot, team: number, x: number, z: number, di
     for (const t of direct ? [direct] : enemiesNear(world, x, z, 0.8, team)) {
       if (teamOf(world, t) === team) continue;
       targets.push(t);
-      dealt += hurt(world, t, info.damage * power, team, owner);
+      dealt += hurt(world, t, info.damage * power, team, owner, false, sh.weapon);
       if (owner) weaponEffect(world, sh.weapon, owner, t, x, z, MAGE.armStrong);
     }
   }
@@ -1597,7 +2121,7 @@ function land(world: MageWorld, sh: Shot, team: number, x: number, z: number, di
   // How it lands (the second field).
   switch (sh.land) {
     case EMO.fear:
-      for (const t of enemiesNear(world, x, z, MAGE.landFearReach, team)) knock(world, t, x, z, MAGE.landFearKnock);
+      for (const t of enemiesNear(world, x, z, MAGE.landFearReach, team)) knockFear(world, t, x, z, MAGE.landFearKnock);
       world.emit({ kind: 'custom', type: 'ring', data: { x, z, r: MAGE.landFearReach, emo: EMO.fear } });
       break;
     case EMO.grief:
@@ -1666,17 +2190,23 @@ function wallsAndZones(world: MageWorld, dt: number): void {
           if (ally && side >= 0 && d <= MAGE.wallHopeBehind && u.shield < MAGE.hopeShieldCap) addShield(u, MAGE.wallHopeShield * w.mul, MAGE.hopeShieldCap);
           continue;
         }
-        if (ally || d > MAGE.wallReach + store.radius[s]!) continue;
+        if (ally || u.gone || d > MAGE.wallReach + store.radius[s]!) continue;
+        if (!touched(u, w.emo)) {
+          // An Unquiet of the wall's emotion feeds on it.
+          if (u.family === 'unquiet' && w.emo === u.emo) hurt(world, u, MAGE.griefDrainHit * MAGE.wallPulse * w.mul, team, owner, true, w.emo);
+          continue;
+        }
         switch (w.emo) {
           case EMO.rage:
             u.vulnT = Math.max(u.vulnT, MAGE.wallPulse * 2);
+            enrage(world, u);
             break;
           case EMO.fear:
-            knock(world, u, p.x, p.z, MAGE.fearKnock * w.mul);
+            knockFear(world, u, p.x, p.z, MAGE.fearKnock * w.mul);
             break;
           case EMO.grief:
             slow(u, MAGE.griefSlowHit, MAGE.wallPulse * 2);
-            hurt(world, u, MAGE.griefDrainHit * MAGE.wallPulse * w.mul, team, owner, true);
+            hurt(world, u, MAGE.griefDrainHit * MAGE.wallPulse * w.mul, team, owner, true, EMO.grief);
             break;
           case EMO.envy:
             stealBuff(world, u, owner);
@@ -1716,12 +2246,106 @@ function fieldsAge(world: MageWorld, dt: number): void {
     store.hp[i] = Math.max(0, f.life);
     if (f.life <= 0) world.despawnLater(f.id);
   }
-  for (const list of [st.ownFields, st.casterOwnFields]) {
+  const lists = [st.ownFields, st.casterOwnFields];
+  for (const id of st.units) {
+    const u = unit(world, id)!;
+    if (u.fieldIds.length) lists.push(u.fieldIds);
+  }
+  for (const list of lists) {
     for (let k = list.length - 1; k >= 0; k--) {
       const s = store.slot(list[k]!);
-      if (s < 0 || (store.cold[s] as Field).life <= 0) list.splice(k, 1);
+      if (s < 0 || (store.cold[s] as Field).life <= 0 || (store.cold[s] as Field).stolen) list.splice(k, 1);
     }
   }
+}
+
+/** Envy takes a field of another side: it turns to `team`, owned by `owner`, and stays so. */
+function takeField(world: MageWorld, f: Field, team: number, owner: number): void {
+  const store = world.store;
+  const s = f.slot;
+  if (f.stolen || f.permanent || store.team[s] === team || store.team[s] === TEAM.neutral) return;
+  f.stolen = true;
+  f.owner = owner;
+  store.team[s] = team;
+  world.emit({ kind: 'text', x: store.x[s]!, z: store.z[s]!, text: `${label(f.emo)} field taken`, color: emoColor(EMO.envy) });
+  world.emit({ kind: 'burst', x: store.x[s]!, z: store.z[s]!, color: emoColor(EMO.envy), count: 18, speed: 2 });
+}
+
+/** A side's Envy field takes every other side's field whose centre lies inside it. */
+function envyTakesFields(world: MageWorld): void {
+  const store = world.store;
+  for (let i = 0; i < store.count; i++) {
+    if (store.arch[i] !== MA.field) continue;
+    const e = store.cold[i] as Field;
+    const team = store.team[i]!;
+    if (e.emo !== EMO.envy || team === TEAM.neutral) continue;
+    const r = store.radius[i]!;
+    for (let j = 0; j < store.count; j++) {
+      if (j === i || store.arch[j] !== MA.field) continue;
+      const tj = store.team[j]!;
+      if (tj === team || tj === TEAM.neutral) continue;
+      if (Math.hypot(store.x[j]! - store.x[i]!, store.z[j]! - store.z[i]!) > r) continue;
+      takeField(world, store.cold[j] as Field, team, e.owner);
+    }
+  }
+}
+
+/** Witch hunters erase every field near them; world objects' fields stay. */
+function huntersErase(world: MageWorld): void {
+  const store = world.store;
+  for (const id of world.state.units) {
+    const h = unit(world, id)!;
+    if (h.family !== 'hunter' || h.gone) continue;
+    const hx = store.x[h.slot]!;
+    const hz = store.z[h.slot]!;
+    for (let i = 0; i < store.count; i++) {
+      if (store.arch[i] !== MA.field) continue;
+      const f = store.cold[i] as Field;
+      if (f.permanent || f.life <= 0) continue;
+      if (Math.hypot(store.x[i]! - hx, store.z[i]! - hz) > MAGE.hunter.eraseReach) continue;
+      f.life = 0;
+      world.emit({ kind: 'text', x: store.x[i]!, z: store.z[i]!, text: `${label(f.emo)} erased`, color: 0xe8e0c8 });
+      world.emit({ kind: 'burst', x: store.x[i]!, z: store.z[i]!, color: 0xe8e0c8, count: 20, speed: 3 });
+    }
+  }
+}
+
+/** Fallen foes leave the world at the end of the tick. */
+function pruneFallen(world: MageWorld): void {
+  const st = world.state;
+  if (!st.units.some((id) => unit(world, id)!.gone)) return;
+  const keep: number[] = [];
+  for (const id of st.units) {
+    const u = unit(world, id)!;
+    if (u.gone) world.despawnLater(id);
+    else keep.push(id);
+  }
+  st.units = keep;
+  // A demon gone takes its name stone with it.
+  st.stones = st.stones.filter((sid) => {
+    const s = world.store.slot(sid);
+    if (s < 0) return false;
+    if (keep.includes((world.store.cold[s] as Stone).demon)) return true;
+    world.despawnLater(sid);
+    return false;
+  });
+}
+
+/** A family set wiped out comes back after a moment, so each rule can be tried again. */
+function waves(world: MageWorld, dt: number): void {
+  const st = world.state;
+  if (st.set === 'training') return;
+  const left = st.units.some((id) => {
+    const u = unit(world, id)!;
+    return u.role === 'foe' && u.family !== 'heart';
+  });
+  if (left) {
+    st.waveT = 0;
+    return;
+  }
+  if (st.waveT <= 0) st.waveT = MAGE.waveRespawn;
+  st.waveT -= dt;
+  if (st.waveT <= 0) spawnSet(world, st.set);
 }
 
 /* =================================================================== HUD */
@@ -1778,7 +2402,48 @@ export function publishHud(world: MageWorld): void {
     buffs,
     log: [...st.log],
     casterFields: st.casterFields,
-    counts: { ...st.counts }
+    counts: { ...st.counts },
+    set: st.set,
+    foes: foesHud(world),
+    waveIn: Math.max(0, st.waveT)
   };
   world.publish(hud);
+}
+
+/** Who stands in a family set, in words the player can test against. */
+function foesHud(world: MageWorld): FoeHud[] {
+  const store = world.store;
+  const out: FoeHud[] = [];
+  for (const id of world.state.units) {
+    const u = unit(world, id)!;
+    if (!isFoe(u) || !u.family) continue;
+    let text: string;
+    switch (u.family) {
+      case 'beast':
+        text = u.frenzyT > 0 ? 'Beast, in a frenzy' : u.fleeT > 0 ? 'Beast, scattering' : 'Beast';
+        break;
+      case 'unquiet':
+        text = `Unquiet of ${label(u.emo)}: fed by ${label(u.emo)}, hurt by ${label(OPPOSITE[u.emo])}`;
+        break;
+      case 'demon':
+      case 'boss': {
+        const who = u.family === 'boss' ? 'Demon lord' : 'Demon';
+        text = u.named ? `${u.name}, bound by ${label(u.emo)}` : `${who}, name unknown`;
+        if (u.heart) text += ': its heart is hidden';
+        break;
+      }
+      case 'heart':
+        if (!u.mark) continue;
+        text = 'A hidden heart';
+        break;
+      case 'sorcerer':
+        text = `Dark sorcerer (${u.fields.map(label).join(', ')})`;
+        break;
+      case 'hunter':
+        text = 'Witch hunter';
+        break;
+    }
+    out.push({ id, family: u.family, label: text, hp: store.hp[u.slot]!, maxHp: store.maxHp[u.slot]!, emo: u.family === 'unquiet' ? u.emo : EMO.none });
+  }
+  return out;
 }

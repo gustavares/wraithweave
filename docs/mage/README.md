@@ -15,7 +15,9 @@ world field.
 - `npm run build:artifact` writes `dist/artifact/`, the page with its models
   inlined (claude.ai artifacts do not serve `.glb` files).
 
-URL switches: `?seed=`, `?caster=0` (the enemy drops no fields), `?aura=8`
+URL switches: `?enemies=beasts|unquiet|demons|sorcerers|hunters|mix` (start
+with a family set; the panel's Enemies list does the same), `?seed=`,
+`?caster=0` (the training enemy drops no fields), `?aura=8`
 (the colour radius around you), `?grade=0`, `?scale=`, `?msaa=`, `?vh=`
 (view height). `window.__mage` is the debug hook.
 
@@ -61,18 +63,54 @@ All from the decisions on the "Mage game so far" page:
 
 ## Who stands in the arena
 
-Two of the five enemy families (locked 2026-12-18) stand in as placeholders,
-drawn in code (`src/mage/client/figures.ts`) until forge makes real models:
+The panel's **Enemies** list picks who stands in the arena: the training
+cast, one of the five enemy families (locked 2026-12-18), or a mix of all
+five. A family set fights back, and its enemies fall for good; when a set is
+wiped out it comes back after 4 s. **Spawn them again** resets it at once.
+The side panel lists who is left and what each one is.
 
-- **The training dummies are Unquiet spirits:** floating, see-through wisps
-  with a trailing tail and a faint glow. They are all one ghost blue for now:
-  the sim gives them no emotion yet, so the Unquiet's rule (a matching field
-  feeds them, the opposite one hurts) is not in yet either.
-- **The enemy caster is a dark sorcerer:** a hooded, robed silhouette with a
-  staff whose head glows violet. It already lays its own fields, as the
-  family's rule asks.
+The training cast: three training dummies drawn as ghost-blue Unquiet wisps
+(no emotion, they never die) and the training caster drawn as a dark
+sorcerer (it fires plain bolts and drops its fields on you).
 
-The mage and the ally still use Revenant's hero model.
+The five families, each with one rule against fields
+(`src/mage/sim/game.ts`, "family rules"; numbers in `MAGE.beast`,
+`MAGE.unquiet`, `MAGE.demon`, `MAGE.boss`, `MAGE.sorcerer`, `MAGE.hunter`;
+who stands where in `ENEMY_SPOTS`, `src/mage/sim/arena.ts`):
+
+- **Beasts** (a pack of four hounds): no emotions, so every field works on
+  them at face value. Fear scatters the whole pack near the one it reaches,
+  each beast running its own way. Rage sends one into a frenzy (red tint):
+  faster, harder bites, and it goes for whatever is nearest, its own pack
+  included. They run at you and bite.
+- **The Unquiet** (three spirits, Rage, Fear and Hope, tinted in their
+  emotion): a spell or field of their own emotion feeds them (heals); its
+  opposite hurts 2.5 times over (and drains them while they stand in it).
+  When one falls it leaves a neutral field of its emotion that anyone can
+  cast through for 8 s. They float at 5 m and shoot bolts carrying their
+  emotion.
+- **Demons** (Vharok and Imzel, and the demon lord Koshar the Deathless):
+  everything but their one counter field does nothing to them, effects
+  included. Walk up to a demon's name stone to learn its name: the side
+  panel then shows its counter, and the counter hurts it 1.5 times more.
+  The demon lord takes nothing at all while its heart beats: the heart is
+  hidden in the arena (it shows when you come within 5 m) and any hit
+  breaks it. Demons walk up and claw; the lord smashes all around it.
+- **Dark sorcerers** (two, each with three fields): keep 7 m away, lay their
+  own fields under their target and cast bolts through them. Envy takes
+  their fields: drop your Envy field on one, or send a spell carrying Envy
+  through it, and it is yours. A staff hit on an enemy spell sends it back
+  at its caster as its opposite (the Loom reversal; works on any enemy bolt
+  or orb).
+- **Witch hunters** (three): a side of their own that fights everyone,
+  other families included. They erase every field within 3 m of them (the
+  grave's stays), take a quarter of anything that carries an emotion and
+  none of its effects, and take plain casts, the ghost blade and plain staff
+  hits in full. They walk up and cut.
+
+All of them are code-made placeholders (`src/mage/client/figures.ts`) until
+forge makes real models. The mage and the ally still use Revenant's hero
+model.
 
 ## Choices made here (not decided)
 
@@ -82,12 +120,37 @@ recovers 1.6x slower than a plain one; a Zone cast on a field turns it into
 a bigger, longer field; friendly fire is off; dummies never die (they reset);
 the mage is downed for 1.5 s and stands back up at the start.
 
+For the enemy families (added 2026-12-19, all mine to change):
+
+- **Opposites:** Rage and Calm, Fear and Envy, Grief and Hope (`OPPOSITE`
+  in `config.ts`). The Unquiet are hurt by their opposite; the Loom reversal
+  turns a spell into its opposite.
+- **The Loom reversal:** a staff hit (not an Arm weapon) that reaches an
+  enemy bolt or orb sends it back at its caster as yours, carrying the
+  opposite emotion and landing as the opposite.
+- **The Unquiet:** a matching hit heals them by its damage; the opposite
+  does 2.5x; standing in a matching field heals 6/s, in the opposite field
+  drains 8/s (any field, world ones too); the field they drop is neutral.
+- **Demons:** counters Vharok = Hope, Imzel = Calm, Koshar = Grief (the
+  grave is Grief). Nothing else gets through (`MAGE.demon.chip` is 0).
+  Names are learned at a stone (walk within 1.3 m). The heart breaks to any
+  hit, and the lord is then a demon like the others.
+- **Envy and sorcerers' fields:** an Envy field takes any other side's field
+  whose centre lies inside it; a bolt or orb carrying Envy (first or second
+  field) takes the fields it passes through. A taken field keeps its time
+  and can't be taken back.
+- **Witch hunters:** they erase fields within 3 m of their centre and resist
+  emotions to 25%. Everyone picks the nearest body of another side, so
+  hunters and the enemy side fight each other.
+- **Behaviour:** no pathfinding; everyone walks straight at their target.
+  Numbers (hp, speed, damage, timing) are first guesses.
+
 ## Code
 
 - `src/mage/sim/` — the pure sim on gravemind's `World` (no Three, no DOM,
   no `Math.random`): `config.ts` (archetypes, emotions, colours, every
   number), `arena.ts` (the arena in Revenant's level format, `src/kit/`), `game.ts`
-  (commands, fields, finishers, the ally and the enemy caster, the HUD).
+  (commands, fields, finishers, the ally, the training caster, the enemy families and their rules, the HUD).
   Tests: `test/mage.test.ts`.
 - `src/mage/client/` — `input.ts` (both layouts), `hud.ts`, `marks.ts`
   (field discs, rings, reticle, swings and chains: placeholder visuals),

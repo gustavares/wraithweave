@@ -7,6 +7,7 @@
  */
 import { Tilemap } from 'gravemind/core';
 import { TILE, buildRoomData, parseLevel, type Level, type RoomData } from '../../kit/sim/index.js';
+import { EMO, type Emotion, type EnemySet, type Family } from './config.js';
 
 const TERRAIN = [
   '########################',
@@ -55,6 +56,65 @@ export const ARENA_SPOTS = {
   caster: { x: 20.5, z: 8.5 },
   grave: { x: 9.5, z: 11.5 }
 } as const;
+
+/** One enemy of a family set: where it stands and what it carries. */
+export interface FoeSpot {
+  family: Exclude<Family, 'heart'>;
+  x: number;
+  z: number;
+  /** The Unquiet's emotion, or a demon's counter field. */
+  emo?: Emotion;
+  /** A demon's name (placeholders, mine), learned at its name stone. */
+  name?: string;
+  stone?: { x: number; z: number };
+  /** A boss's hidden heart. */
+  heart?: { x: number; z: number };
+  /** A dark sorcerer's three fields. */
+  fields?: readonly [Emotion, Emotion, Emotion];
+}
+
+/**
+ * The family sets the arena spawns (all mine to tune: who, where, which
+ * emotions, the demons' names and counters). The training cast is
+ * ARENA_SPOTS. The stones and the heart sit away from the fight, toward the
+ * mage's side, so finding them is a walk.
+ */
+export const ENEMY_SPOTS: Record<Exclude<EnemySet, 'training'>, readonly FoeSpot[]> = {
+  beasts: [
+    { family: 'beast', x: 17.5, z: 6.5 },
+    { family: 'beast', x: 18.5, z: 8.5 },
+    { family: 'beast', x: 17.5, z: 9.5 },
+    { family: 'beast', x: 19.5, z: 7.5 }
+  ],
+  unquiet: [
+    { family: 'unquiet', x: 17.5, z: 5.5, emo: EMO.rage },
+    { family: 'unquiet', x: 19.5, z: 8.5, emo: EMO.fear },
+    { family: 'unquiet', x: 17.5, z: 12.5, emo: EMO.hope }
+  ],
+  demons: [
+    { family: 'demon', x: 18.5, z: 5.5, emo: EMO.hope, name: 'Vharok', stone: { x: 2.5, z: 2.5 } },
+    { family: 'demon', x: 18.5, z: 12.5, emo: EMO.calm, name: 'Imzel', stone: { x: 2.5, z: 13.5 } },
+    { family: 'boss', x: 20.5, z: 8.5, emo: EMO.grief, name: 'Koshar the Deathless', stone: { x: 13.5, z: 14.5 }, heart: { x: 9.5, z: 2.5 } }
+  ],
+  sorcerers: [
+    { family: 'sorcerer', x: 19.5, z: 5.5, fields: [EMO.rage, EMO.grief, EMO.fear] },
+    { family: 'sorcerer', x: 19.5, z: 11.5, fields: [EMO.calm, EMO.envy, EMO.hope] }
+  ],
+  hunters: [
+    { family: 'hunter', x: 19.5, z: 6.5 },
+    { family: 'hunter', x: 20.5, z: 8.5 },
+    { family: 'hunter', x: 19.5, z: 10.5 }
+  ],
+  mix: [
+    { family: 'beast', x: 17.5, z: 4.5 },
+    { family: 'beast', x: 18.5, z: 5.5 },
+    { family: 'unquiet', x: 15.5, z: 13.5, emo: EMO.rage },
+    { family: 'unquiet', x: 20.5, z: 12.5, emo: EMO.grief },
+    { family: 'demon', x: 20.5, z: 8.5, emo: EMO.hope, name: 'Vharok', stone: { x: 2.5, z: 2.5 } },
+    { family: 'sorcerer', x: 21.5, z: 3.5, fields: [EMO.rage, EMO.fear, EMO.calm] },
+    { family: 'hunter', x: 12.5, z: 13.5 }
+  ]
+};
 
 /** The arena's solid tiles for movement and spells (walls and the void beyond the room). */
 export function arenaTilemap(room: RoomData = ARENA_ROOM): Tilemap {
