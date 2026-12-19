@@ -12,9 +12,30 @@
 import { configHash } from 'gravemind/core';
 
 /** Archetype names, in wire order (`store.arch` indexes this list). Append only. */
-export const MAGE_ARCHETYPES = ['mage', 'ally', 'dummy', 'caster', 'grave', 'field', 'zone', 'bolt', 'orb', 'wall', 'weapon'] as const;
+export const MAGE_ARCHETYPES = ['mage', 'ally', 'dummy', 'caster', 'grave', 'field', 'zone', 'bolt', 'orb', 'wall', 'weapon', 'beast', 'spirit', 'demon', 'boss', 'hunter', 'stone', 'heart'] as const;
 export type MageArchetype = (typeof MAGE_ARCHETYPES)[number];
-export const MA = { mage: 0, ally: 1, dummy: 2, caster: 3, grave: 4, field: 5, zone: 6, bolt: 7, orb: 8, wall: 9, weapon: 10 } as const;
+export const MA = {
+  mage: 0,
+  ally: 1,
+  dummy: 2,
+  caster: 3,
+  grave: 4,
+  field: 5,
+  zone: 6,
+  bolt: 7,
+  orb: 8,
+  wall: 9,
+  weapon: 10,
+  beast: 11,
+  spirit: 12,
+  demon: 13,
+  boss: 14,
+  hunter: 15,
+  stone: 16,
+  heart: 17
+} as const;
+/** Archetypes that are bodies (units: hp, the state byte's UNIT bits). Dark sorcerers use 'caster'. */
+export const UNIT_ARCHES: readonly number[] = [MA.mage, MA.ally, MA.dummy, MA.caster, MA.beast, MA.spirit, MA.demon, MA.boss, MA.hunter, MA.heart];
 
 /**
  * The six fields, emotions of the dead (Gus, 2026-12-16), and NONE: plain
@@ -29,13 +50,44 @@ export type Emotion = (typeof EMO)[keyof typeof EMO];
 export const FIELD_EMOTIONS: readonly Emotion[] = [EMO.rage, EMO.fear, EMO.grief, EMO.hope, EMO.envy, EMO.calm];
 export const EMOTION_LABEL: Record<Emotion, string> = { 0: 'Ghost', 1: 'Rage', 2: 'Fear', 3: 'Grief', 4: 'Hope', 5: 'Envy', 6: 'Calm' };
 
+/**
+ * Each emotion's opposite (my suggestion, 2026-12-19; not decided): Rage and
+ * Calm, Fear and Envy (running from against reaching for), Grief and Hope.
+ * The Unquiet are hurt by their emotion's opposite, and the Loom reversal
+ * sends a spell back as its opposite. Ghost is its own opposite.
+ */
+export const OPPOSITE: Record<Emotion, Emotion> = { 0: 0, 1: 6, 2: 5, 3: 4, 4: 3, 5: 2, 6: 1 };
+
 /** Placeholder colours per emotion (index as EMO): ghost pale blue, Rage red, Fear violet, Grief blue, Hope gold, Envy green, Calm teal. */
 export const EMOTION_COLOR: readonly number[] = [0xcfe8ff, 0xff4a3a, 0xa070ff, 0x5b8cff, 0xffd86b, 0x6fdc5a, 0x7fe9e0];
 
-/** `store.team`: the player's side, the training enemies, and world objects (neutral). */
-export const TEAM = { players: 0, enemies: 1, neutral: 2 } as const;
+/**
+ * `store.team`: the player's side, the enemies, world objects (neutral), and
+ * the witch hunters, a side of their own that fights everyone (Gus, 2026-12-18).
+ */
+export const TEAM = { players: 0, enemies: 1, neutral: 2, hunters: 3 } as const;
 /** Team colours for the rings around fields and units (fields are team-owned in team colour, Gus 2026-12-16). */
-export const TEAM_COLOR: readonly number[] = [0x7cc8ff, 0xff5a4a, 0xd8cfbf];
+export const TEAM_COLOR: readonly number[] = [0x7cc8ff, 0xff5a4a, 0xd8cfbf, 0xe8e0c8];
+
+/**
+ * The five enemy families (Gus, 2026-12-18), each with one rule against
+ * fields. A demon boss is a demon; its heart is a body of its own.
+ */
+export const FAMILIES = ['beast', 'unquiet', 'demon', 'boss', 'sorcerer', 'hunter', 'heart'] as const;
+export type Family = (typeof FAMILIES)[number];
+
+/** What the arena can spawn: the training cast, one family, or a mix. */
+export const ENEMY_SETS = ['training', 'beasts', 'unquiet', 'demons', 'sorcerers', 'hunters', 'mix'] as const;
+export type EnemySet = (typeof ENEMY_SETS)[number];
+export const ENEMY_SET_LABEL: Record<EnemySet, string> = {
+  training: 'Training dummies',
+  beasts: 'Beasts',
+  unquiet: 'Unquiet',
+  demons: 'Demons',
+  sorcerers: 'Dark sorcerers',
+  hunters: 'Witch hunters',
+  mix: 'A mix of all five'
+};
 
 /** The seven finishers (Gus, 2026-12-15/16). */
 export const FINISHERS = ['bolt', 'orb', 'wall', 'zone', 'arm', 'dodge', 'staff'] as const;
@@ -56,7 +108,9 @@ export const UNIT = {
   /** Fleeing (Fear). */
   FLEEING: 1 << 5,
   /** Swinging (staff or weapon hit this tick). */
-  SWING: 1 << 6
+  SWING: 1 << 6,
+  /** The family's mark: a beast in frenzy, a demon named, a hidden heart revealed. */
+  MARK: 1 << 7
 } as const;
 
 /** The loadout a match starts with until the player picks one: 3 of the 6 (Gus, 2026-12-17). */
@@ -250,9 +304,42 @@ export const MAGE = {
   shieldHeal: 6,
   shieldHealReach: 4,
   /** Quarterstaff: enemy spells this close to the holder are slowed (calmSpell). */
-  staffCalmReach: 2.5
+  staffCalmReach: 2.5,
+
+  /* ------------------------------------------------------ enemy families */
+  /** A family set that is wiped out comes back after this long. */
+  waveRespawn: 4,
+  /** A spell hit back with a staff hit (the Loom reversal) flies this fast and far, as its opposite. */
+  reverseSpeed: 16,
+  reverseRange: 13,
+  /** Beasts: no emotions, fields at face value. Fear scatters the pack; Rage sends one into a frenzy that bites its own pack. */
+  beast: { hp: 40, radius: 0.4, speed: 4.2, bite: 6, reach: 0.8, every: 1, packReach: 6, scatterTime: 2.5, scatterSpread: 0.9, frenzyTime: 4, frenzySpeed: 1.4, frenzyBite: 1.5 },
+  /**
+   * The Unquiet: spirits carrying one emotion. Their own emotion feeds them
+   * (heals this share of the hit, or this much per second standing in it);
+   * its opposite hurts this many times over (or drains per second standing
+   * in it). They drop a neutral field of their emotion when they fall.
+   */
+  unquiet: { hp: 50, radius: 0.4, speed: 2.2, keepAt: 5, shotEvery: 2.6, shotRange: 10, feedShare: 1, feedPerSec: 6, oppositeMul: 2.5, oppositeDrain: 8, dropLife: 8 },
+  /**
+   * Demons shrug off everything but their counter field (this share gets
+   * through: none); naming one, at its name stone, binds it: the counter
+   * hurts it this much more. A boss takes nothing at all while its hidden
+   * heart beats; the heart shows itself within `heartReveal` of the mage.
+   */
+  demon: { hp: 120, radius: 0.5, speed: 2.6, claw: 12, reach: 1.1, every: 1.4, chip: 0, namedMul: 1.5, nameReach: 1.3 },
+  boss: { hp: 300, radius: 0.8, speed: 2, smash: 20, reach: 1.9, every: 2, heartHp: 30, heartReveal: 5 },
+  /** Dark sorcerers keep their distance, cast through their own fields, and lay them (3 each) under their target. */
+  sorcerer: { hp: 90, radius: 0.45, speed: 2, keepAt: 7, boltEvery: 2.5, fieldEvery: 6, range: 11 },
+  /**
+   * Witch hunters: erase every field within `eraseReach` (world objects'
+   * fields stay), take this share of damage from anything with an emotion
+   * and none of its effects; plain casts, the ghost blade and plain staff
+   * hits land in full. A side of their own: they fight everyone.
+   */
+  hunter: { hp: 80, radius: 0.45, speed: 3.4, cut: 9, reach: 1.2, every: 1.1, eraseReach: 3, resist: 0.25 }
 } as const;
 
 /** Hash of MAGE: two sessions with the same hash were played on the same numbers. */
 export const MAGE_HASH = configHash(MAGE);
-export const MAGE_VERSION = '0.1.0';
+export const MAGE_VERSION = '0.2.0';
