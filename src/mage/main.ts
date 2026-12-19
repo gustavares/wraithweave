@@ -17,12 +17,42 @@ import { Halos } from '../kit/client/halos.js';
 import { Level as RoomView } from '../kit/client/level.js';
 import { loadModels } from '../kit/client/models.js';
 import { ARENA_ROOM } from './sim/arena.js';
-import { DEFAULT_LOADOUT, EMOTION_COLOR, FIELD_EMOTIONS, MA, MAGE, MAGE_ARCHETYPES, MAGE_HASH, MAGE_VERSION, TEAM, TEAM_COLOR, UNIT, type Emotion } from './sim/config.js';
+import {
+  DEFAULT_LOADOUT,
+  EMOTION_COLOR,
+  ENEMY_SETS,
+  FIELD_EMOTIONS,
+  MA,
+  MAGE,
+  MAGE_ARCHETYPES,
+  MAGE_HASH,
+  MAGE_VERSION,
+  TEAM,
+  TEAM_COLOR,
+  UNIT,
+  UNIT_ARCHES,
+  type EnemySet,
+  type Emotion
+} from './sim/config.js';
 import { MageFactory, type MageCommand, type MageHud, type MageWorld } from './sim/game.js';
 import { Hud } from './client/hud.js';
 import { MageInput } from './client/input.js';
 import { Marks } from './client/marks.js';
-import { SORCERER_COLOR, SPIRIT_COLOR, sorcererGeometry, spiritGeometry, spiritMaterial } from './client/figures.js';
+import {
+  BEAST_COLOR,
+  DEMON_COLOR,
+  HUNTER_COLOR,
+  SORCERER_COLOR,
+  SPIRIT_COLOR,
+  beastGeometry,
+  demonGeometry,
+  heartGeometry,
+  hunterGeometry,
+  sorcererGeometry,
+  spiritGeometry,
+  spiritMaterial,
+  stoneGeometry
+} from './client/figures.js';
 
 const params = new URLSearchParams(location.search);
 const container = document.getElementById('game')!;
@@ -40,6 +70,8 @@ function storedLoadout(): Emotion[] {
 }
 let loadout = storedLoadout();
 let casterFields = params.get('caster') !== '0';
+/** Which enemies stand in the arena (?enemies=beasts|unquiet|demons|sorcerers|hunters|mix). */
+let enemies: EnemySet = (ENEMY_SETS as readonly string[]).includes(params.get('enemies') ?? '') ? (params.get('enemies') as EnemySet) : 'training';
 
 /* ----------------------------------------------------------------- sim */
 const seed = Number(params.get('seed') ?? hashSeed('mage', Date.now()));
@@ -51,6 +83,7 @@ function send(type: string, data: unknown): void {
 function startRun(): void {
   send('loadout', { fields: loadout });
   send('casterFields', { on: casterFields });
+  if (enemies !== 'training') send('spawn', { set: enemies });
 }
 startRun();
 
@@ -121,7 +154,67 @@ reg.register('dummy', {
   pose: popOnHit,
   hpBar: true
 });
-reg.register('caster', { geometry: sorcererGeometry(), color: SORCERER_COLOR, forward: '+Z', yOffset: 0, maxInstances: 1, pose: popOnHit, hpBar: true });
+reg.register('caster', { geometry: sorcererGeometry(), color: SORCERER_COLOR, forward: '+Z', yOffset: 0, maxInstances: 4, pose: popOnHit, hpBar: true });
+// The other families (Gus, 2026-12-18), code-made placeholders too.
+const frenzyRed = new THREE.Color(EMOTION_COLOR[1]!);
+const glowWhite = new THREE.Color(0xffffff);
+/** Each Unquiet spirit's emotion, by id, from the HUD's foe list (the state byte holds the UNIT bits). */
+const spiritEmo = new Map<number, number>();
+reg.register('spirit', {
+  geometry: spiritGeometry(),
+  material: spiritMaterial(),
+  forward: '+Z',
+  yOffset: 0.3,
+  bob: 0.08,
+  bobStyle: 'hover',
+  maxInstances: 8,
+  tint: (v, i, out) => {
+    out.set(EMOTION_COLOR[spiritEmo.get(v.id[i]!) ?? 0] ?? SPIRIT_COLOR).lerp(glowWhite, 0.25);
+    return true;
+  },
+  pose: popOnHit,
+  hpBar: true
+});
+reg.register('beast', {
+  geometry: beastGeometry(),
+  color: BEAST_COLOR,
+  forward: '+Z',
+  maxInstances: 8,
+  tint: (v, i, out) => {
+    out.set(BEAST_COLOR);
+    if (v.state[i]! & UNIT.MARK) out.lerp(frenzyRed, 0.55);
+    return true;
+  },
+  pose: popOnHit,
+  hpBar: true
+});
+reg.register('demon', { geometry: demonGeometry(), color: DEMON_COLOR, forward: '+Z', maxInstances: 4, pose: popOnHit, hpBar: true });
+reg.register('boss', { geometry: demonGeometry(), color: DEMON_COLOR, forward: '+Z', scale: 1.5, maxInstances: 2, pose: popOnHit, hpBar: true });
+reg.register('hunter', { geometry: hunterGeometry(), color: HUNTER_COLOR, forward: '+Z', maxInstances: 6, pose: popOnHit, hpBar: true });
+reg.register('stone', {
+  geometry: stoneGeometry(),
+  color: 0x6f6a62,
+  maxInstances: 4,
+  // A stone read goes dark.
+  tint: (v, i, out) => {
+    out.set(v.state[i] ? 0x3a3733 : 0x8a8478);
+    return true;
+  }
+});
+reg.register('heart', {
+  geometry: heartGeometry(),
+  color: 0xc8303a,
+  emissive: true,
+  yOffset: 0.5,
+  maxInstances: 2,
+  bob: 0.06,
+  bobStyle: 'hover',
+  hpBar: true,
+  // Hidden until the mage comes near (the sim's MARK bit); it beats.
+  pose: (v, i, out, elapsed) => {
+    out.scale *= v.state[i]! & UNIT.MARK ? 1 + 0.12 * Math.max(0, Math.sin(elapsed * 7)) : 0;
+  }
+});
 // The grave: a placeholder headstone.
 reg.register('grave', { geometry: new THREE.BoxGeometry(0.75, 1.05, 0.28), color: 0x6f6a62, maxInstances: 2 });
 // Spells: placeholder shapes in their emotion's colour (low nibble of the state byte; ghost when plain).
@@ -175,6 +268,10 @@ const hud = new Hud(document.getElementById('hud')!, {
   setCasterFields: (on) => {
     casterFields = on;
     send('casterFields', { on });
+  },
+  setEnemies: (set) => {
+    enemies = set;
+    send('spawn', { set });
   },
   restart
 });
@@ -267,6 +364,7 @@ function frame(now: number): void {
   const h = host.state as MageHud | undefined;
   hud.setPad(input.device === 'pad');
   hud.update(h);
+  if (h) for (const f of h.foes) if (f.family === 'unquiet') spiritEmo.set(f.id, f.emo);
   renderer.consumeEvents(events);
 
   halos.begin(renderer.camera);
@@ -281,7 +379,7 @@ function frame(now: number): void {
       allyX = x;
       allyZ = z;
     }
-    if (a <= MA.caster) {
+    if (UNIT_ARCHES.includes(a)) {
       const id = view.id[i]!;
       const p = lastPos.get(id);
       const mv = !!p && Math.hypot(x - p.x, z - p.z) > 0.4 * dt;
@@ -289,6 +387,8 @@ function frame(now: number): void {
       if (view.state[i]! & UNIT.ARMED) halos.add(x, 1.2, z, 0.9, glow.set(0xffffff), 0.5);
       // The spirits' own faint light, and the sorcerer's staff head (on its right hand, by its yaw).
       if (a === MA.dummy) halos.add(x, 1.4, z, 1.5, glow.set(SPIRIT_COLOR), 0.35);
+      else if (a === MA.spirit) halos.add(x, 1.4, z, 1.6, glow.set(EMOTION_COLOR[spiritEmo.get(view.id[i]!) ?? 0]!), 0.45);
+      else if (a === MA.heart && view.state[i]! & UNIT.MARK) halos.add(x, 0.8, z, 1.3, glow.set(0xff4a4a), 0.7);
       else if (a === MA.caster) {
         const yaw = view.yaw[i]!;
         halos.add(x - Math.cos(yaw) * 0.46 + Math.sin(yaw) * 0.2, 2.36, z + Math.sin(yaw) * 0.46 + Math.cos(yaw) * 0.2, 0.8, glow.set(0x9a6bff), 0.7);

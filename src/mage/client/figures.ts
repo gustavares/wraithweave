@@ -129,3 +129,138 @@ export function sorcererGeometry(): THREE.BufferGeometry {
 
 /** The sorcerer's robe: near black with a violet cast, so the silhouette reads in the grey world. */
 export const SORCERER_COLOR = 0x2f2440;
+
+/* ------------------------------------------------- the other families */
+
+/**
+ * A beast: a low, long-legged hound of the dead world, head forward (+Z),
+ * pricked ears. About 1 tall and 1.3 long; it stands on the ground.
+ */
+export function beastGeometry(): THREE.BufferGeometry {
+  const body = new THREE.CapsuleGeometry(0.24, 0.62, 4, 8);
+  body.rotateX(Math.PI / 2);
+  body.translate(0, 0.66, -0.05);
+  const neck = new THREE.CylinderGeometry(0.11, 0.17, 0.36, 6);
+  neck.rotateX(-0.7);
+  neck.translate(0, 0.82, 0.42);
+  const head = new THREE.ConeGeometry(0.15, 0.5, 6);
+  head.rotateX(Math.PI / 2);
+  head.translate(0, 0.92, 0.72);
+  const ear = (side: number) => {
+    const g = new THREE.ConeGeometry(0.05, 0.2, 4);
+    g.translate(side * 0.08, 1.06, 0.56);
+    return g;
+  };
+  const leg = (side: number, front: boolean) => {
+    const g = new THREE.CylinderGeometry(0.045, 0.06, 0.62, 5);
+    g.translate(side * 0.15, 0.31, front ? 0.3 : -0.42);
+    return g;
+  };
+  const tail = new THREE.ConeGeometry(0.06, 0.5, 5);
+  tail.rotateX(-2.2);
+  tail.translate(0, 0.74, -0.62);
+  return merge([body, neck, head, ear(1), ear(-1), leg(1, true), leg(-1, true), leg(1, false), leg(-1, false), tail]);
+}
+
+export const BEAST_COLOR = 0x3e3632;
+
+/**
+ * A demon: a hunched, heavy body with broad shoulders, two horns curving
+ * up from the head, and long arms hanging to the knees. About 2.2 tall.
+ * A demon lord is the same figure registered bigger.
+ */
+export function demonGeometry(): THREE.BufferGeometry {
+  const body = lathe(
+    [
+      [0, 0],
+      [0.3, 0],
+      [0.34, 0.5],
+      [0.36, 0.9],
+      [0.5, 1.4],
+      [0.56, 1.62],
+      [0.4, 1.78],
+      [0.2, 1.84],
+      [0.24, 1.98],
+      [0.2, 2.1],
+      [0, 2.16]
+    ],
+    10
+  );
+  // The head and shoulders lean forward.
+  const pos = body.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    if (y > 1.2) pos.setZ(i, pos.getZ(i) + (y - 1.2) * 0.25);
+  }
+  body.computeVertexNormals();
+  const horn = (side: number) => {
+    const g = new THREE.ConeGeometry(0.07, 0.5, 6);
+    g.rotateZ(-side * 0.55);
+    g.translate(side * 0.24, 2.3, 0.24);
+    return g;
+  };
+  const arm = (side: number) => {
+    const g = new THREE.CylinderGeometry(0.1, 0.14, 1.1, 6);
+    g.rotateZ(side * 0.12);
+    g.translate(side * 0.6, 1.0, 0.14);
+    return g;
+  };
+  return merge([body, horn(1), horn(-1), arm(1), arm(-1)]);
+}
+
+export const DEMON_COLOR = 0x5a201c;
+
+/**
+ * A witch hunter: a long coat, a wide-brimmed hat with a tall crown, and a
+ * straight blade at the right hand (local -X when facing +Z). About 1.95 tall.
+ */
+export function hunterGeometry(): THREE.BufferGeometry {
+  const coat = lathe(
+    [
+      [0, 0],
+      [0.4, 0],
+      [0.36, 0.2],
+      [0.27, 0.8],
+      [0.24, 1.1],
+      [0.3, 1.4],
+      [0.28, 1.5],
+      [0.12, 1.56],
+      [0.15, 1.66],
+      [0, 1.72]
+    ],
+    10
+  );
+  const brim = new THREE.CylinderGeometry(0.42, 0.42, 0.03, 12);
+  brim.translate(0, 1.72, 0);
+  const crown = new THREE.CylinderGeometry(0.14, 0.17, 0.24, 8);
+  crown.translate(0, 1.85, 0);
+  const blade = new THREE.BoxGeometry(0.05, 0.05, 0.95);
+  blade.translate(-0.34, 0.95, 0.44);
+  return merge([coat, brim, crown, blade]);
+}
+
+export const HUNTER_COLOR = 0x9a8f78;
+
+/** A demon's name stone: an upright slab with a pointed top, about 1.3 tall. */
+export function stoneGeometry(): THREE.BufferGeometry {
+  const slab = new THREE.BoxGeometry(0.6, 1.05, 0.22);
+  slab.translate(0, 0.525, 0);
+  const top = new THREE.ConeGeometry(0.43, 0.3, 4);
+  top.rotateY(Math.PI / 4);
+  top.scale(1, 1, 0.37);
+  top.translate(0, 1.2, 0);
+  return merge([slab, top]);
+}
+
+/** A demon lord's hidden heart: two lobes and a point, about 0.5 tall, on y = 0. */
+export function heartGeometry(): THREE.BufferGeometry {
+  const lobe = (side: number) => {
+    const g = new THREE.SphereGeometry(0.14, 10, 8);
+    g.translate(side * 0.11, 0.36, 0);
+    return g;
+  };
+  const point = new THREE.ConeGeometry(0.235, 0.34, 10);
+  point.rotateX(Math.PI);
+  point.translate(0, 0.17, 0);
+  return merge([lobe(1), lobe(-1), point]);
+}
