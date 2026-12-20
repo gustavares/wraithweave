@@ -91,16 +91,16 @@ export interface GateDef extends SpanDef {
   readonly links: readonly number[];
 }
 
-/** A revivable placed in the level: a corpse, a tree, a root or a shrub. */
-export interface RevivableDef extends Vec {
+/** A prop placed in the level: a tree, a root or a shrub. */
+export interface PropDef extends Vec {
   /** Level entity id. */
   readonly id: string;
   readonly tile: TileRef;
-  /** Index in the level file's entity list: lives that rise on the same tick queue in this order. */
+  /** Index in the level file's entity list: lives that come on the same tick queue in this order. */
   readonly order: number;
 }
-/** A tree or a root: a revivable prop that drives links. */
-export type SourceDef = RevivableDef;
+/** A tree or a root: a prop that drives links. */
+export type SourceDef = PropDef;
 
 /** A plate: pressed while a body is on its tile (widened by CONFIG.plateSlack), it drives links like a tree or a root. */
 export interface PlateDef extends Vec {
@@ -156,13 +156,11 @@ export interface RoomData {
   /** Base tiles, row-major (index tz * width + tx): bridges as BRIDGE_GAP, gates as GATE (closed). */
   readonly tiles: Uint8Array;
   readonly playerStart: Vec;
-  /** Corpses in level order (telemetry's corpse index). */
-  readonly corpses: readonly RevivableDef[];
   /** Trees, bridges, roots, gates and shrubs in level order. */
   readonly trees: readonly SourceDef[];
   readonly roots: readonly SourceDef[];
-  /** Spare lives: revive like a tree, drive nothing. */
-  readonly shrubs: readonly RevivableDef[];
+  /** Spare lives: count toward the cap like a tree, drive nothing. */
+  readonly shrubs: readonly PropDef[];
   /** Plates in level order (not lives: a body on one presses it). */
   readonly plates: readonly PlateDef[];
   readonly bridges: readonly BridgeDef[];
@@ -385,10 +383,9 @@ export function buildRoomData(level: Level): RoomData {
   for (let tz = 0; tz < height; tz++) for (let tx = 0; tx < width; tx++) tiles[tz * width + tx] = TERRAIN_TILE[rows[tz]![tx]!]!;
 
   let playerStart: Vec | null = null;
-  const corpses: RevivableDef[] = [];
   const trees: SourceDef[] = [];
   const roots: SourceDef[] = [];
-  const shrubs: RevivableDef[] = [];
+  const shrubs: PropDef[] = [];
   const plates: PlateDef[] = [];
   const bridges: (BridgeDef & { links: number[] })[] = [];
   const gates: (GateDef & { links: number[] })[] = [];
@@ -399,9 +396,6 @@ export function buildRoomData(level: Level): RoomData {
     switch (e.type) {
       case 'start':
         playerStart = centre(at);
-        break;
-      case 'corpse':
-        corpses.push({ id: e.id, ...centre(at), tile: at, order });
         break;
       case 'tree':
       case 'root':
@@ -483,5 +477,5 @@ export function buildRoomData(level: Level): RoomData {
     links.push({ kind: l.kind, source, from: l.from, to: l.to, sourceIndex, targetIndex, ...line, routed: path !== null, drawn, target });
   }
 
-  return { name: level.name, hash: levelHash(level), cap: level.rules?.cap ?? 0, persistence: level.rules?.persistence ?? null, width, height, rows, tiles, playerStart, corpses, trees, roots, shrubs, plates, bridges, gates, exit, links };
+  return { name: level.name, hash: levelHash(level), cap: level.rules?.cap ?? 0, persistence: level.rules?.persistence ?? null, width, height, rows, tiles, playerStart, trees, roots, shrubs, plates, bridges, gates, exit, links };
 }

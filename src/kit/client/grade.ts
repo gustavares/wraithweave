@@ -19,7 +19,7 @@
  * - outside (Limbo): luminance; the floor a pale, hazy ground that paler still
  *   with distance; anything standing on it crushed to near-black
  *   silhouettes; the chasm sinking into black mist; the pixels marked by
- *   halos.ts's marked set (corpse embers, gate runes, the exit) survive as
+ *   halos.ts's marked set (spirits, staff heads, gate runes, the exit) survive as
  *   glints with most of their hue;
  * - inside (Ori): the original colour, more saturated, warm light (the floor
  *   warmest), a pool of light on the ground around the player, and the
@@ -146,7 +146,7 @@ vec4 post(vec2 uv) {
 
   // The dead world (Limbo). The floor (y = 0) is the pale, hazy ground; anything
   // standing on it is crushed to a near-black silhouette, keeping only its
-  // brightest glints (embers, runes), so revivables stay readable.
+  // brightest glints (marked halos), so what matters stays readable.
   float L = lum(c);
   float crushed = pow(smoothstep(0.0, 0.7, L), 1.5);
   float sil = 0.002 + crushed * 0.05 + smoothstep(0.5, 0.95, L) * 0.35;
@@ -161,10 +161,10 @@ vec4 post(vec2 uv) {
   float mist = 0.002 + 0.01 * vnoise(w.xz * 0.5 + uTime * 0.05);
   float sink = clamp(low * 1.15, 0.0, 1.0);
   dead = mix(dead, vec3(mist), sink);
-  // Glints: pixels under a marked halo (the scene target's alpha below 1: corpse
-  // embers, gate runes, the exit; see halos.ts) stay bright dots with most of
-  // their hue, as bright as the glow is, so the dead world still warns of what
-  // will wake and shows what a gate is doing. Every other glow greys out.
+  // Glints: pixels under a marked halo (the scene target's alpha below 1:
+  // spirits, staff heads, gate runes, the exit; see halos.ts) stay bright dots
+  // with most of their hue, as bright as the glow is, so the dead world still
+  // shows who is out there and what a gate is doing. Every other glow greys out.
   float M = max(c.r, max(c.g, c.b));
   float glint = smoothstep(0.01, 0.2, 1.0 - tex.a) * (1.0 - empty);
   vec3 hue = c / max(M, 1e-3);

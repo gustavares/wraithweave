@@ -22,6 +22,7 @@ import { MageFactory, type MageCommand, type MageHud, type MageWorld } from './s
 import { Hud } from './client/hud.js';
 import { MageInput } from './client/input.js';
 import { Marks } from './client/marks.js';
+import { SORCERER_COLOR, SPIRIT_COLOR, sorcererGeometry, spiritGeometry, spiritMaterial } from './client/figures.js';
 
 const params = new URLSearchParams(location.search);
 const container = document.getElementById('game')!;
@@ -86,7 +87,7 @@ renderer.scene.traverse((o) => {
   }
 });
 
-const model = await loadModels(['player', 'corpse', 'tiles'] as const);
+const model = await loadModels(['player', 'tiles'] as const);
 const reg = renderer.registry;
 
 /** Who is walking (the hero clip), by id: the view carries no velocity, so compare positions. */
@@ -98,12 +99,29 @@ function moving(v: RenderView, i: number): boolean {
 // The mage and the ally: Revenant's cursed one (placeholders for a mage).
 reg.registerHero('mage', { model: model.player, maxInstances: 1, animation: { clip: (v, i) => (moving(v, i) ? 'walk' : 'idle') } });
 reg.registerHero('ally', { model: model.player, maxInstances: 1, animation: { clip: (v, i) => (moving(v, i) ? 'walk' : 'idle') } });
-// Training dummies and the enemy caster: risen corpses held upright (the 'frozen' pose).
+// Training dummies as Unquiet spirits and the enemy caster as a dark sorcerer
+// (two of the five enemy families, Gus 2026-12-18): code-made placeholders
+// (client/figures.ts) until forge makes real models.
 const popOnHit = (v: RenderView, i: number, out: { scale: number }) => {
   if (v.state[i]! & UNIT.HIT) out.scale *= 1.08;
 };
-reg.register('dummy', { model: model.corpse, maxInstances: 4, animation: { clip: () => 'frozen' }, pose: popOnHit, hpBar: true });
-reg.register('caster', { model: model.corpse, maxInstances: 1, scale: 1.15, animation: { clip: () => 'frozen' }, pose: popOnHit, hpBar: true });
+reg.register('dummy', {
+  geometry: spiritGeometry(),
+  material: spiritMaterial(),
+  forward: '+Z',
+  yOffset: 0.3,
+  bob: 0.08,
+  bobStyle: 'hover',
+  maxInstances: 4,
+  // One colour for now: the sim gives the dummies no emotion yet (the Unquiet's rule).
+  tint: (_v, _i, out) => {
+    out.set(SPIRIT_COLOR);
+    return true;
+  },
+  pose: popOnHit,
+  hpBar: true
+});
+reg.register('caster', { geometry: sorcererGeometry(), color: SORCERER_COLOR, forward: '+Z', yOffset: 0, maxInstances: 1, pose: popOnHit, hpBar: true });
 // The grave: a placeholder headstone.
 reg.register('grave', { geometry: new THREE.BoxGeometry(0.75, 1.05, 0.28), color: 0x6f6a62, maxInstances: 2 });
 // Spells: placeholder shapes in their emotion's colour (low nibble of the state byte; ghost when plain).
@@ -269,6 +287,12 @@ function frame(now: number): void {
       const mv = !!p && Math.hypot(x - p.x, z - p.z) > 0.4 * dt;
       lastPos.set(id, { x, z, moving: mv });
       if (view.state[i]! & UNIT.ARMED) halos.add(x, 1.2, z, 0.9, glow.set(0xffffff), 0.5);
+      // The spirits' own faint light, and the sorcerer's staff head (on its right hand, by its yaw).
+      if (a === MA.dummy) halos.add(x, 1.4, z, 1.5, glow.set(SPIRIT_COLOR), 0.35);
+      else if (a === MA.caster) {
+        const yaw = view.yaw[i]!;
+        halos.add(x - Math.cos(yaw) * 0.46 + Math.sin(yaw) * 0.2, 2.36, z + Math.sin(yaw) * 0.46 + Math.cos(yaw) * 0.2, 0.8, glow.set(0x9a6bff), 0.7);
+      }
     } else if (a === MA.bolt || a === MA.orb || a === MA.weapon) {
       halos.add(x, 0.9, z, a === MA.orb ? 1.6 : 1.1, glow.set(EMOTION_COLOR[view.state[i]! & 0x0f]!), 0.9);
     } else if (a === MA.field) {
@@ -287,7 +311,7 @@ function frame(now: number): void {
     viewZ = dz / l;
   }
   grade.set(mageX, mageZ, auraR);
-  roomView.update(renderer.camera, mageX, mageZ, dt, [], covers);
+  roomView.update(renderer.camera, mageX, mageZ, dt, covers);
   marks.aim.on = input.aim.on;
   marks.aim.x = input.aim.x;
   marks.aim.z = input.aim.z;

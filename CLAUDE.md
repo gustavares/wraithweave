@@ -16,7 +16,9 @@ Today the repo holds the mage test: the spell core in a training arena
 - `src/kit/` — pieces copied from Revenant (level format, room builder,
   grade pass, glow sprites, room view and wall cut, model loading); its
   README lists them. They evolve here on their own now.
-- `public/models/` — gravemind-forge models (player, corpse, tiles).
+- `public/models/` — gravemind-forge models (player, tiles). The enemies are
+  code-made placeholders (`src/mage/client/figures.ts`) until forge makes real
+  ones. No zombies or corpses: they belong to Gus's other game.
 - `test/` — vitest over the pure sim.
 - `docs/mage/` — the mage test's notes and smoke screenshots.
 
