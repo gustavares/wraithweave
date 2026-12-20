@@ -6,7 +6,7 @@
  */
 import * as THREE from 'three';
 import type { RenderView } from 'gravemind/core';
-import { EMOTION_COLOR, MA, MAGE, TEAM, TEAM_COLOR, UNIT } from '../sim/config.js';
+import { EMOTION_COLOR, MA, MAGE, TEAM, TEAM_COLOR, UNIT, UNIT_ARCHES } from '../sim/config.js';
 
 const tmpM = new THREE.Matrix4();
 const tmpQ = new THREE.Quaternion();
@@ -126,16 +126,18 @@ export class Marks {
         const st = view.state[i]!;
         const emo = st & 0x0f;
         const big = (st & 0x10) !== 0;
-        const r = team === TEAM.neutral ? MAGE.graveRadius : big ? MAGE.bigFieldRadius : MAGE.fieldRadius;
+        // The grave's field never ages (hp 1 of 1); a fallen Unquiet's neutral field does.
+        const grave = team === TEAM.neutral && view.maxHp[i]! <= 1;
+        const r = grave ? MAGE.graveRadius : big ? MAGE.bigFieldRadius : MAGE.fieldRadius;
         const life = view.maxHp[i]! > 0 ? view.hp[i]! / view.maxHp[i]! : 1;
         // Fade over the last second and a half of its life.
         const left = view.hp[i]!;
-        const fade = team === TEAM.neutral ? 1 : Math.min(1, left / 1.5);
+        const fade = grave ? 1 : Math.min(1, left / 1.5);
         const breathe = 0.85 + 0.15 * Math.sin(elapsed * 2.4 + x);
         this.discs.add(x, 0.03, z, r, EMOTION_COLOR[emo]!, 0.22 * fade * breathe);
         this.rings.add(x, 0.05, z, r, TEAM_COLOR[team]!, 0.9 * fade);
         // The inner ring shrinks with the life left: a timer you can read on the ground.
-        if (team !== TEAM.neutral) this.rings.add(x, 0.05, z, r * 0.25 + r * 0.6 * life, EMOTION_COLOR[emo]!, 0.45 * fade);
+        if (!grave) this.rings.add(x, 0.05, z, r * 0.25 + r * 0.6 * life, EMOTION_COLOR[emo]!, 0.45 * fade);
       } else if (a === MA.zone) {
         const st = view.state[i]!;
         const emo = st & 0x0f;
@@ -145,10 +147,14 @@ export class Marks {
         const pulse = 0.7 + 0.3 * Math.sin(elapsed * 9);
         this.discs.add(x, 0.035, z, r, EMOTION_COLOR[emo]!, 0.18 * fade * pulse);
         this.rings.add(x, 0.055, z, r, puddle ? EMOTION_COLOR[MAGE.graveEmotion]! : TEAM_COLOR[team]!, 0.7 * fade);
-      } else if (a === MA.mage || a === MA.ally || a === MA.dummy || a === MA.caster) {
+      } else if (UNIT_ARCHES.includes(a)) {
         const st = view.state[i]!;
-        const r = a === MA.mage || a === MA.ally ? 0.62 : 0.7;
+        // A demon lord's heart shows only once revealed (the MARK bit).
+        if (a === MA.heart && !(st & UNIT.MARK)) continue;
+        const r = a === MA.mage || a === MA.ally ? 0.62 : a === MA.boss ? 1.05 : a === MA.heart ? 0.45 : 0.7;
         this.rings.add(x, 0.06, z, r, TEAM_COLOR[team]!, a === MA.mage ? 1 : 0.6);
+        // The family's mark: a beast's frenzy in Rage red, a named demon in white, a found heart.
+        if (st & UNIT.MARK) this.rings.add(x, 0.065, z, r + 0.07, a === MA.beast ? EMOTION_COLOR[1]! : 0xffffff, 0.8);
         if (st & UNIT.SHIELD) this.rings.add(x, 0.07, z, r + 0.14, 0xffd86b, 0.7);
         if (st & UNIT.SLOWED) this.rings.add(x, 0.07, z, r + 0.28, EMOTION_COLOR[3]!, 0.6);
         if (st & UNIT.FLEEING) this.rings.add(x, 0.07, z, r + 0.42, EMOTION_COLOR[2]!, 0.6);

@@ -4,7 +4,7 @@
  * in, the last casts, the loadout picker (3 of 6, Gus 2026-12-17) and the
  * controls card.
  */
-import { EMOTION_COLOR, EMOTION_LABEL, FIELD_EMOTIONS, MAGE, type Emotion } from '../sim/config.js';
+import { EMOTION_COLOR, EMOTION_LABEL, ENEMY_SETS, ENEMY_SET_LABEL, FIELD_EMOTIONS, MAGE, type Emotion, type EnemySet } from '../sim/config.js';
 import type { MageHud } from '../sim/game.js';
 
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
@@ -12,6 +12,8 @@ const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 export interface HudDeps {
   setLoadout(fields: Emotion[]): void;
   setCasterFields(on: boolean): void;
+  /** Stand a family set (or the training cast) in the arena. */
+  setEnemies(set: EnemySet): void;
   restart(): void;
 }
 
@@ -29,6 +31,8 @@ export class Hud {
   private readonly picker: HTMLElement;
   private readonly help: HTMLElement;
   private readonly casterBox: HTMLInputElement;
+  private readonly enemySelect: HTMLSelectElement;
+  private readonly foes: HTMLElement;
   private last: MageHud | undefined;
   private pad = false;
   private picks: Emotion[] = [];
@@ -43,12 +47,15 @@ export class Hud {
         <div id="marm"></div>
       </div>
       <div id="mside">
+        <div id="mfoes"></div>
         <div id="mstatus"></div>
         <div id="mlog"></div>
       </div>
       <div id="mpanel">
         <h1>Mage test</h1>
         <button id="mpick">Pick 3 fields</button>
+        <label class="pick">Enemies <select id="menemies">${ENEMY_SETS.map((s) => `<option value="${s}">${ENEMY_SET_LABEL[s]}</option>`).join('')}</select></label>
+        <button id="mrespawn">Spawn them again</button>
         <label class="check"><input type="checkbox" id="mcaster" checked /> Enemy drops its fields on you</label>
         <button id="mrestart">Restart (Backspace)</button>
         <button id="mhelpBtn">Controls (H)</button>
@@ -75,6 +82,13 @@ export class Hud {
     this.help = $('mhelp');
     this.casterBox = $('mcaster') as HTMLInputElement;
     this.casterBox.addEventListener('change', () => deps.setCasterFields(this.casterBox.checked));
+    this.foes = $('mfoes');
+    this.enemySelect = $('menemies') as HTMLSelectElement;
+    this.enemySelect.addEventListener('change', () => {
+      deps.setEnemies(this.enemySelect.value as EnemySet);
+      this.enemySelect.blur();
+    });
+    $('mrespawn').addEventListener('click', () => deps.setEnemies(this.enemySelect.value as EnemySet));
     $('mrestart').addEventListener('click', () => deps.restart());
     $('mhelpBtn').addEventListener('click', () => this.toggleHelp());
     $('mpick').addEventListener('click', () => this.openPicker());
@@ -187,5 +201,16 @@ export class Hud {
       (h.buffs.length ? `<div>${h.buffs.join(' · ')}</div>` : '');
     this.log.innerHTML = h.log.map((l, i) => `<div style="opacity:${1 - i * 0.13}">${l}</div>`).join('');
     if (this.casterBox.checked !== h.casterFields) this.casterBox.checked = h.casterFields;
+    if (this.enemySelect.value !== h.set && document.activeElement !== this.enemySelect) this.enemySelect.value = h.set;
+    this.casterBox.parentElement!.hidden = h.set !== 'training';
+    if (h.set === 'training') this.foes.innerHTML = '';
+    else if (!h.foes.length) this.foes.innerHTML = `<div class="dim">${ENEMY_SET_LABEL[h.set]}: all fallen, back in ${h.waveIn.toFixed(1)}s</div>`;
+    else
+      this.foes.innerHTML = h.foes
+        .map((f) => {
+          const c = f.family === 'unquiet' ? hex(EMOTION_COLOR[f.emo]!) : '#d7dde4';
+          return `<div class="foe"><span style="color:${c}">${f.label}</span><i style="width:${pct(f.hp, f.maxHp)}"></i></div>`;
+        })
+        .join('');
   }
 }
