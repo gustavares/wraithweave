@@ -8,6 +8,7 @@
     "check": "npm run typecheck && npm run test",
     "dev": "vite",
     "build": "vite build",
+    "build:looks": "vite build --mode looks",
     "build:artifact": "vite build --mode artifact",
     "preview": "vite preview",
     "smoke": "node scripts/smoke.mjs"

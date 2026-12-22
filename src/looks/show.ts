@@ -1,0 +1,419 @@
+/**
+ * One look of the running fight: reads the same RenderView, HUD and events the
+ * game's own drawing reads, and draws them with the rebuilt arena, the
+ * sculpted figures and the effects of fx.ts. It decides nothing about the game.
+ */
+import * as THREE from 'three';
+import type { RenderView } from 'gravemind/core';
+import { EMOTION_COLOR, MA, MAGE, TEAM, UNIT, UNIT_ARCHES } from '../mage/sim/config.js';
+import type { MageHud } from '../mage/sim/game.js';
+import { Arena3D, type ArenaShapes } from './arena3d.js';
+import { Crowd, type Kind } from './bodies.js';
+import { DC, EMO_DEEP, EMO_HOT, EMO_MAIN, Fx, SP, TEAM_C } from './fx.js';
+import { beastKit, demonKit, hunterKit, mageKit, sorcererKit, spiritKit, type FigureKit } from './figures.js';
+import type { Style } from './styles.js';
+
+export interface Kits { mage: FigureKit; ally: FigureKit; spirit: FigureKit; sorcerer: FigureKit; beast: FigureKit; demon: FigureKit; hunter: FigureKit }
+export const buildKits = (): Kits => ({ mage: mageKit(), ally: mageKit(0x3c6a58, 0xb8b09a, 0x22423a), spirit: spiritKit(), sorcerer: sorcererKit(), beast: beastKit(), demon: demonKit(), hunter: hunterKit() });
+
+interface Seen { x: number; z: number; walk: number; swing: number; cast: number; flash: number; hitAt: number; yaw: number; frame: number }
+interface Shot { x: number; z: number; arch: number; emo: number; team: number; dx: number; dz: number; frame: number; trail: number }
+export interface Aim { on: boolean; x: number; z: number; drop: number }
+
+const BLACK = new THREE.Color(0), WHITE = new THREE.Color(1, 1, 1), C = new THREE.Color(), SMOKE = new THREE.Color(0x4a4a52), EMBER = new THREE.Color(0xff6a24), GOLD = new THREE.Color(0xffd070), LAMP = new THREE.Color(0xffb45a), HP: THREE.Color[] = [0x58c6ff, 0xe8463a, 0xd8cfbf, 0xe0c98a].map((h) => new THREE.Color(h));
+const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), P = new THREE.Vector3(), S = new THREE.Vector3();
+const hash = (n: number) => { const s = Math.sin(n * 127.1 + 31.7) * 43758.5453; return s - Math.floor(s); };
+/** The emotion a burst's colour stands for (the sim sends bursts as a colour). */
+const emoOf = (color: number) => EMOTION_COLOR.indexOf(color);
+
+export class LookShow {
+  readonly root = new THREE.Group();
+  readonly fx: Fx;
+  private readonly arena: Arena3D;
+  private readonly crowds: { crowd: Crowd; archs: readonly number[]; scale: number }[] = [];
+  private readonly sun: THREE.DirectionalLight;
+  private readonly seen = new Map<number, Seen>();
+  private readonly shots = new Map<number, Shot>();
+  private readonly ground = new Map<number, { emo: number; x: number; z: number; r: number; age: number; frame: number }>();
+  private readonly nameStone: THREE.InstancedMesh | null;
+  private n = 0;
+  private last: { view: RenderView | null } = { view: null };
+  private mageEmo = 0;
+
+  constructor(readonly style: Style, readonly shapes: ArenaShapes, kits: Kits, detail: THREE.Texture, graveAt: { x: number; z: number }, lights?: number) {
+    this.fx = new Fx(style, lights ?? (style.id === 'crypt' ? 14 : 10));
+    this.arena = new Arena3D(shapes, style, detail, graveAt);
+    const c = (kit: FigureKit, kind: Kind, archs: readonly number[], max: number, o = {}, scale = 1) => {
+      const crowd = new Crowd(kit, kind, style, max, { lift: style.lift, ...o });
+      this.crowds.push({ crowd, archs, scale });
+      this.root.add(crowd.root);
+    };
+    c(kits.mage, 'robe', [MA.mage], 2, { rim: 1.5 });
+    c(kits.ally, 'robe', [MA.ally], 4, { rim: 1.3 });
+    c(kits.spirit, 'spirit', [MA.dummy, MA.spirit], 12, { rim: 2.2, opacity: style.toon ? 1 : 0.86 });
+    c(kits.sorcerer, 'robe', [MA.caster], 4, { rim: 1.5 });
+    c(kits.beast, 'beast', [MA.beast], 8, { rim: 1.4, roughness: 0.95 });
+    c(kits.demon, 'demon', [MA.demon, MA.boss], 6, { rim: 1.1, glow: style.toon ? 0xff7a30 : 0xff5a1a });
+    c(kits.hunter, 'hunter', [MA.hunter], 6, { rim: 1.3 });
+    this.sun = new THREE.DirectionalLight(style.sun.color, style.sun.power);
+    this.sun.castShadow = true;
+    const sh = this.sun.shadow;
+    sh.mapSize.set(2048, 2048);
+    sh.camera.left = sh.camera.bottom = -15;
+    sh.camera.right = sh.camera.top = 15;
+    sh.camera.near = 1; sh.camera.far = 60;
+    sh.bias = -0.0006; sh.normalBias = 0.03; sh.radius = 3;
+    this.root.add(this.sun, this.sun.target, new THREE.HemisphereLight(style.sky.up, style.sky.down, style.sky.power), this.arena.root, this.fx.root);
+    this.nameStone = null;
+    if (shapes.stone) {
+      const g = shapes.stone;
+      const m = new THREE.InstancedMesh(withFlash(g, 6), this.arena.stoneMat, 6);
+      m.setColorAt(0, WHITE);
+      m.castShadow = m.receiveShadow = true;
+      m.frustumCulled = false;
+      m.count = 0;
+      this.nameStone = m;
+      this.root.add(m);
+    }
+  }
+
+  clear(): void {
+    this.seen.clear(); this.shots.clear(); this.ground.clear(); this.fx.clear();
+  }
+
+  /* ------------------------------------------------------------- events */
+  /** A hit, a burst or a fall, in one emotion's own way. */
+  impact(x: number, y: number, z: number, emo: number, k: number): void {
+    const f = this.fx, r = f.rnd, main = EMO_MAIN[emo]!, hot = EMO_HOT[emo]!;
+    f.bit({ k: SP.glint, x, y, z, c: hot, p: 3.6, s0: 0.5 * k, s1: 1.5 * k, life: 0.14, rot: r() * 6 });
+    f.bit({ k: SP.dot, x, y, z, c: main, p: 1.9, s0: 0.9 * k, s1: 1.9 * k, life: 0.22 });
+    f.flash(x, 1, z, main, 15 * k, 5.5 + k * 2, 0.3);
+    const n = Math.round(9 * k);
+    for (let i = 0; i < n; i++) { const a = r() * 6.283, s = (3 + r() * 6) * (0.7 + 0.3 * k); f.bit({ k: SP.spark, x, y, z, vx: Math.cos(a) * s, vz: Math.sin(a) * s, vy: 1 + r() * 4.5, g: 11, drag: 2, c: i % 3 ? main : hot, p: 4, s0: 0.05, s1: 0.015, st: 0.055, life: 0.25 + r() * 0.35 }); }
+    if (emo !== 6 && emo !== 4) for (let i = 0; i < 4 * k; i++) { const a = r() * 6.283; f.bit({ k: SP.smoke, x: x + Math.cos(a) * 0.2, y: y * 0.7, z: z + Math.sin(a) * 0.2, vx: Math.cos(a) * 1.4, vz: Math.sin(a) * 1.4, vy: 0.6 + r() * 0.8, drag: 2.6, c: emo === 2 ? EMO_DEEP[2]! : C.copy(SMOKE).lerp(main, 0.16).clone(), p: 0.5, a: emo === 2 ? 0.72 : 0.34, s0: 0.28 * k, s1: 0.85 * k, life: 0.7 + r() * 0.5, rot: r() * 6, vr: r() - 0.5, back: true }); }
+    this.motes(emo, x, y, z, Math.round(7 * k), 0.4 * k);
+  }
+
+  /** The loose stuff each emotion sheds. */
+  motes(emo: number, x: number, y: number, z: number, n: number, spread: number): void {
+    const f = this.fx, r = f.rnd;
+    for (let i = 0; i < n; i++) {
+      const a = r() * 6.283, d = Math.sqrt(r()) * spread, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
+      if (emo === 1) f.bit({ k: SP.dot, x: px, y, z: pz, vx: (r() - 0.5) * 0.9, vz: (r() - 0.5) * 0.9, vy: 0.9 + r() * 1.8, drag: 0.4, c: i % 2 ? EMBER : EMO_HOT[1]!, p: 3.2, s0: 0.07, s1: 0.02, life: 0.7 + r() * 0.9 });
+      else if (emo === 2) f.bit({ k: SP.smoke, x: px, y, z: pz, vy: 0.35 + r() * 0.5, c: C.copy(EMO_DEEP[2]!).lerp(EMO_MAIN[2]!, 0.12).clone(), p: 1, a: 0.5, s0: 0.15, s1: 0.5, life: 0.9 + r() * 0.8, rot: r() * 6, tx: x, tz: z, spin: 1.6, pull: 0.5, back: true });
+      else if (emo === 3) f.bit({ k: SP.drop, x: px, y: y + 1.3 + r(), z: pz, vy: -7, c: EMO_HOT[3]!, p: 0.7, s0: 0.018, s1: 0.018, st: 0.045, life: 0.2 + r() * 0.12 });
+      else if (emo === 4) f.bit({ k: r() < 0.3 ? SP.glint : SP.dot, x: px, y, z: pz, vy: 0.5 + r() * 0.9, vx: (r() - 0.5) * 0.3, vz: (r() - 0.5) * 0.3, c: GOLD, p: 2.6, s0: 0.085, s1: 0.03, life: 1.1 + r() * 0.9, vr: 1 });
+      else if (emo === 5) f.bit({ k: SP.leaf, x: px, y, z: pz, vy: 0.5 + r() * 0.8, c: r() < 0.4 ? EMO_HOT[5]! : EMO_MAIN[5]!, p: 1.1, a: 0.85, s0: 0.1, s1: 0.05, life: 1 + r() * 0.7, rot: r() * 6, vr: 5 * (r() - 0.5), tx: x, tz: z, spin: 2.2, pull: 0.3 });
+      else if (emo === 6) f.bit({ k: SP.ring, x: px, y, z: pz, vy: 0.45, c: EMO_MAIN[6]!, p: 0.9, s0: 0.05, s1: 0.22, life: 1.1 + r() * 0.5 });
+      else f.bit({ k: SP.dot, x: px, y, z: pz, vy: 0.6 + r() * 0.7, c: EMO_MAIN[0]!, p: 1.7, s0: 0.07, s1: 0.02, life: 0.7 + r() * 0.5 });
+    }
+  }
+
+  burst(x: number, z: number, color: number, count: number, y = 0.7): void {
+    const e = emoOf(color), f = this.fx, r = f.rnd;
+    if (e >= 0) {
+      if (count >= 24) { this.impact(x, y, z, e, 1.3); f.mark(DC.shock, x, z, 1.9, EMO_MAIN[e]!, 2, 0.2, 0.5); }
+      else this.motes(e, x, y, z, Math.max(3, count >> 1), 0.5);
+      return;
+    }
+    // No emotion: something falls or breaks. Dust, chips and a pale breath.
+    f.mark(DC.shock, x, z, 2, WHITE, 0.9, 0.2, 0.55);
+    f.mark(DC.scorch, x, z, 1.2, BLACK, 0, 0.55, 5);
+    for (let i = 0; i < Math.min(16, count); i++) {
+      const a = r() * 6.283, s = 1.5 + r() * 3.4;
+      f.bit({ k: SP.shard, x, y: 0.8, z, vx: Math.cos(a) * s, vz: Math.sin(a) * s, vy: 2 + r() * 4, g: 13, c: C.setScalar(0.12 + r() * 0.14).clone(), p: 1, a: 1, s0: 0.12, s1: 0.06, life: 0.8 + r() * 0.5, rot: r() * 6, vr: (r() - 0.5) * 16 });
+      if (i % 2) f.bit({ k: SP.smoke, x, y: 0.5, z, vx: Math.cos(a) * s * 0.7, vz: Math.sin(a) * s * 0.7, vy: 0.7, drag: 2.4, c: SMOKE, p: 0.8, a: 0.5, s0: 0.4, s1: 1.2, life: 1 + r() * 0.6, rot: r() * 6, back: true });
+      if (i % 4 === 0) f.bit({ k: SP.dot, x, y: 1, z, vy: 1.6 + r(), vx: (r() - 0.5) * 0.7, vz: (r() - 0.5) * 0.7, c: EMO_MAIN[0]!, p: 1.8, s0: 0.16, s1: 0.03, life: 1.3 });
+    }
+  }
+
+  private where(id: number): [number, number, number] | null {
+    const v = this.last.view;
+    if (v) for (let i = 0; i < v.count; i++) if (v.id[i] === id) return [v.x[i]!, 1.1, v.z[i]!];
+    return null;
+  }
+
+  event(type: string, data: unknown): void {
+    const d = data as Record<string, number>, f = this.fx, e = d.emo ?? 0;
+    if (type === 'cast') {
+      this.mageEmo = e;
+      for (const s of this.seen.values()) if (s === this.mageSeen) s.cast = 1;
+    } else if (type === 'ring') {
+      f.mark(DC.shock, d.x!, d.z!, d.r! * 1.02, EMO_MAIN[e]!, 1.9, 0.4, 0.5);
+      f.mark(DC.shock, d.x!, d.z!, d.r! * 0.72, EMO_HOT[e]!, 0.8, 0.1, 0.3);
+      f.flash(d.x!, 0.8, d.z!, EMO_MAIN[e]!, 11, d.r! + 4, 0.35);
+      if (d.r! < 3) f.mark(DC.scorch, d.x!, d.z!, d.r! * 0.72, EMO_MAIN[e]!, 1.7, 0.6, 5);
+    } else if (type === 'swing') {
+      const c = d.armed || e ? EMO_MAIN[e]! : C.set(0xdfe6f0).clone();
+      f.mark(DC.slash, d.x!, d.z!, d.reach! * 1.06, c, d.armed ? 4.5 : 1.8, 0.25, 0.26, d.yaw!, 0.85, MAGE.staffArc);
+      let best: Seen | null = null, bd = 1;
+      for (const s of this.seen.values()) { const q = Math.hypot(s.x - d.x!, s.z - d.z!); if (q < bd) { bd = q; best = s; } }
+      if (best) best.swing = 1;
+      if (d.armed) f.flash(d.x! + Math.sin(d.yaw!) * d.reach! * 0.6, 1, d.z! + Math.cos(d.yaw!) * d.reach! * 0.6, c, 12, 5, 0.2);
+    } else if (type === 'chain') {
+      f.beam([d.x!, 0.95, d.z!], [d.tx!, 0.95, d.tz!], EMO_MAIN[e]!);
+      this.impact(d.tx!, 0.95, d.tz!, e, 0.7);
+    } else if (type === 'hand' || type === 'steal') {
+      const a = this.where(d.from!), b = this.where(d.to!);
+      if (a && b) f.beam(a, b, EMO_MAIN[type === 'hand' ? e : 5]!, 0.5, 0.26);
+    }
+  }
+  private mageSeen: Seen | null = null;
+
+  /* -------------------------------------------------------------- frame */
+  update(view: RenderView, hud: MageHud | undefined, dt: number, elapsed: number, o: { mageX: number; mageZ: number; viewX: number; viewZ: number; camX: number; camZ: number; aim: Aim }): void {
+    this.last.view = view;
+    this.n++;
+    const f = this.fx, st = this.style, t = elapsed, toon = st.toon;
+    f.fx = o.camX; f.fz = o.camZ;
+    f.begin(t);
+    for (const c of this.crowds) c.crowd.begin();
+    let stones = 0;
+    const spirit = new Map<number, number>();
+    if (hud) for (const q of hud.foes) if (q.family === 'unquiet') spirit.set(q.id, q.emo);
+
+    /* What lies on the ground first: units look up what they stand in. */
+    for (let i = 0; i < view.count; i++) {
+      const a = view.arch[i]!;
+      if (a === MA.field || a === MA.zone) this.drawGround(view, i, dt);
+    }
+    for (const [id, g] of this.ground) if (g.frame !== this.n) this.ground.delete(id);
+
+    for (let i = 0; i < view.count; i++) {
+      const a = view.arch[i]!, x = view.x[i]!, z = view.z[i]!, id = view.id[i]!, bits = view.state[i]!;
+      if (a === MA.heart) {
+        if (!(bits & UNIT.MARK)) continue;
+        const beat = 1 + 0.16 * Math.max(0, Math.sin(t * 7));
+        for (let k = 0; k < 5; k++) { E.set(k * 1.3, k * 2.1, k); M4.compose(P.set(x + (hash(k) - 0.5) * 0.22, 0.55 + (hash(k + 9) - 0.5) * 0.2, z + (hash(k + 5) - 0.5) * 0.22), Q.setFromEuler(E), S.setScalar(0.34 * beat)); f.crystal(M4, EMO_MAIN[1]!, 0.9); }
+        f.sprite(SP.dot, x, 0.75, z, 1.1 * beat, EMO_MAIN[1]!, 0.9);
+        f.light(x, 0.9, z, EMO_MAIN[1]!, 7 * beat, 5, 2);
+        this.hpBar(view, i, x, 1.4, z);
+      } else if (UNIT_ARCHES.includes(a)) this.drawUnit(view, i, dt, t, spirit.get(id) ?? 0, hud);
+      else if (a === MA.stone && this.nameStone) {
+        M4.makeRotationY(0.5).setPosition(x, 0, z);
+        this.nameStone.setMatrixAt(stones++, M4);
+        if (!bits) { f.light(x, 1, z, EMO_MAIN[0]!, 2.4, 4, 0.7); }
+      } else if (a === MA.bolt || a === MA.orb || a === MA.weapon) this.drawShot(view, i, t);
+      else if (a === MA.wall) this.drawWall(view, i, dt);
+    }
+    if (this.nameStone) { this.nameStone.count = stones; this.nameStone.instanceMatrix.needsUpdate = true; }
+    // A shot that is gone has landed.
+    for (const [id, s] of this.shots)
+      if (s.frame !== this.n) {
+        this.shots.delete(id);
+        this.impact(s.x + s.dx * 0.1, 0.9, s.z + s.dz * 0.1, s.emo, s.arch === MA.orb ? 1.35 : s.arch === MA.weapon ? 1.2 : 0.75);
+      }
+    for (const [id, s] of this.seen) if (s.frame !== this.n) this.seen.delete(id);
+
+    /* Aim. */
+    if (o.aim.on) {
+      f.decal(DC.reticle, o.aim.x, 0.075, o.aim.z, 0.42, WHITE, toon ? 1 : 0.9, 0.5);
+      if (o.aim.drop >= 0) {
+        f.decal(DC.range, o.mageX, 0.05, o.mageZ, MAGE.fieldRange, WHITE, 0.25, 0);
+        f.field(o.aim.x, o.aim.z, MAGE.fieldRadius, o.aim.drop, TEAM.players, 1, 0.7, 1, 2, 1);
+      }
+    }
+
+    /* Candles. */
+    const flame = C.set(st.flame.color), k = st.flame.power;
+    const fl = flame.clone();
+    for (let i = 0; i < this.shapes.candles.length; i++) {
+      const c = this.shapes.candles[i]!, flick = 0.86 + 0.14 * Math.sin(t * 11 + i * 2.1) * Math.sin(t * 7.3 + i);
+      f.sprite(SP.flame, c.x, c.y + 0.055, c.z, 0.085, fl, (toon ? 1 : 2.6) * Math.max(0.45, k) * flick, toon ? 1 : 0, 0, hash(i));
+      if (!toon) f.sprite(SP.dot, c.x, c.y + 0.05, c.z, 0.4, fl, 0.16 * k * flick);
+      if (c.big && k > 0.2) { f.decal(DC.pool, c.x, 0.045, c.z, 1.5, fl, 0.05 * k * flick, 0); f.light(c.x, c.y + 0.45, c.z, fl, (st.id === 'crypt' ? 7.5 : 4.6) * k * flick, 8, 0.6); }
+    }
+    f.update(dt);
+    f.end();
+    for (const c of this.crowds) c.crowd.end();
+    this.arena.update(o.viewX, o.viewZ, dt);
+    this.sun.target.position.set(o.camX, 0, o.camZ);
+    this.sun.position.set(o.camX + st.sun.at[0] * 1.6, st.sun.at[1] * 1.6, o.camZ + st.sun.at[2] * 1.6);
+  }
+
+  private hpBar(v: RenderView, i: number, x: number, y: number, z: number): void {
+    const hp = v.hp[i]!, max = v.maxHp[i]!;
+    if (max <= 0 || hp >= max || hp <= 0) return;
+    this.fx.sprite(SP.bar, x, y, z, 0.46, HP[v.team[i]!]!, 1, 0.9, 0, hp / max);
+  }
+
+  private drawUnit(v: RenderView, i: number, dt: number, t: number, emo: number, hud: MageHud | undefined): void {
+    const f = this.fx, a = v.arch[i]!, x = v.x[i]!, z = v.z[i]!, id = v.id[i]!, bits = v.state[i]!, team = v.team[i]!, r = f.rnd;
+    let s = this.seen.get(id);
+    if (!s) this.seen.set(id, (s = { x, z, walk: 0, swing: 0, cast: 0, flash: 0, hitAt: -9, yaw: v.yaw[i]!, frame: 0 }));
+    const sp = dt > 0 ? Math.hypot(x - s.x, z - s.z) / dt : 0;
+    s.walk += (Math.min(1, sp / 2.4) - s.walk) * Math.min(1, dt * 12);
+    s.swing = Math.max(0, s.swing - dt * 4); s.cast = Math.max(0, s.cast - dt * 3.2);
+    // Once a hit: a body bitten every tick must not stay white.
+    s.flash = Math.max(0, s.flash - dt * 7);
+    if (bits & UNIT.HIT && t - s.hitAt > 0.4) { s.flash = 1; s.hitAt = t; }
+    s.x = x; s.z = z; s.frame = this.n;
+    let dy = v.yaw[i]! - s.yaw;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    s.yaw += dy * Math.min(1, dt * 14);
+    if (a === MA.mage) this.mageSeen = s;
+    const crowd = this.crowds.find((c) => c.archs.includes(a))!;
+    const scale = a === MA.boss ? 1.5 : 1;
+    const isSpirit = a === MA.spirit || a === MA.dummy;
+    const main = EMO_MAIN[emo]!;
+    const tint = isSpirit ? C.copy(main).lerp(WHITE, 0.35).clone() : null;
+    const gemC = a === MA.caster ? EMO_MAIN[2]! : a === MA.mage ? EMO_MAIN[this.mageEmo]! : EMO_MAIN[0]!;
+    const eye = isSpirit ? EMO_HOT[emo]! : a === MA.mage || a === MA.ally ? EMO_HOT[0]! : a === MA.beast ? (bits & UNIT.MARK ? EMBER : GOLD) : EMBER;
+    if (bits & UNIT.DODGING) {
+      // Dodging leaves a wake instead of a body.
+      f.bit({ k: SP.smoke, x, y: 0.9, z, c: EMO_MAIN[this.mageEmo]!, p: 0.5, a: 0.12, s0: 0.6, s1: 0.2, life: 0.3, rot: r() * 6 });
+      f.bit({ k: SP.dot, x: x + (r() - 0.5) * 0.5, y: 0.3 + r() * 1.3, z: z + (r() - 0.5) * 0.5, c: EMO_MAIN[this.mageEmo]!, p: 2, s0: 0.1, s1: 0.02, life: 0.45 });
+    }
+    crowd.crowd.add(x, 0, z, s.yaw, scale, { t, walk: s.walk, swing: s.swing, cast: s.cast, seed: hash(id) }, Math.min(1, s.flash) * 0.6, tint, (g, gx, gy, gz) => {
+      if (g.kind === 'eye') f.sprite(SP.dot, gx, gy, gz, g.r * 3.1 * scale, eye, this.style.toon ? 1.6 : 4);
+      else if (g.kind === 'gem') {
+        const k = 1 + s!.cast * 1.6;
+        f.sprite(SP.dot, gx, gy, gz, 0.13 * k, EMO_HOT[0]!.clone().lerp(gemC, 0.35), 5); f.sprite(SP.dot, gx, gy, gz, (this.style.toon ? 0.26 : 0.4) * k, gemC, (this.style.toon ? 0.35 : 0.6) * k);
+        f.light(gx, gy, gz, gemC, (a === MA.mage ? 5 : 3.4) * k, 5.5, a === MA.mage ? 3 : 1.2);
+      } else { f.sprite(SP.flame, gx, gy, gz, 0.1, LAMP, 2.6, 0, 0, 0.3); f.sprite(SP.dot, gx, gy, gz, 0.42, LAMP, 0.5); f.light(gx, gy, gz, LAMP, 4, 5, 1.4); }
+    });
+    const rad = a === MA.boss ? 1.05 : a === MA.beast ? 0.72 : 0.6;
+    f.decal(DC.shadow, x, 0.04, z, rad * 1.35, BLACK, 0, isSpirit ? 0.35 : 0.62);
+    f.decal(DC.unit, x, 0.055, z, rad * 1.06, TEAM_C[team]!, a === MA.mage ? 1.5 : 0.95, a === MA.mage ? 0.8 : 0.5, 0, team);
+    const extra = (k: number, c: THREE.Color, p = 0.9) => f.decal(DC.unit, x, 0.06, z, rad * (1.06 + k), c, p, 0.3, 0, 2);
+    if (bits & UNIT.MARK) { if (a === MA.beast) { if (r() < dt * 14) this.motes(1, x, 0.8, z, 1, 0.4); extra(0.22, EMO_MAIN[1]!); } else extra(0.22, WHITE); }
+    if (bits & UNIT.SHIELD) { f.sprite(SP.ring, x, 1, z, 1.12 * scale, GOLD, 0.42 + 0.1 * Math.sin(t * 4), 0, 0, 0.8); extra(0.3, GOLD, 0.7); }
+    if (bits & UNIT.SLOWED && r() < dt * 16) this.motes(3, x, 0.6, z, 1, 0.45);
+    if (bits & UNIT.FLEEING && r() < dt * 14) this.motes(2, x, 1.2, z, 1, 0.35);
+    if (isSpirit) { f.sprite(SP.dot, x, 1.25, z, 1.25, main, 0.22); f.light(x, 1.2, z, main, 3.2, 4.5, 0.9); if (r() < dt * 6) this.motes(emo, x, 0.8, z, 1, 0.4); }
+    if (bits & UNIT.ARMED) this.blade(x, z, s.yaw, a === MA.mage ? (hud?.arm?.emo ?? 0) : (hud?.allyArm?.emo ?? 0), s.swing, t);
+    this.hpBar(v, i, x, (crowd.crowd.kit.height + 0.22) * scale, z);
+  }
+
+  /** The Arm weapon: a blade of the field it was drawn from, held ready beside its owner. */
+  private blade(x: number, z: number, yaw: number, emo: number, swing: number, t: number): void {
+    const f = this.fx, c = EMO_MAIN[emo]!, a = yaw - 0.75 + swing * 2.2;
+    const hx = x + Math.sin(a) * 0.55, hz = z + Math.cos(a) * 0.55;
+    E.set(1.05 + swing * 0.4, a, 0, 'YXZ');
+    M4.compose(P.set(hx, 0.95, hz), Q.setFromEuler(E), S.set(0.2, 1.35, 0.075));
+    f.crystal(M4, c, 1.5);
+    E.set(1.05 + swing * 0.4, a, 1.57, 'YXZ');
+    M4.compose(P.set(hx - Math.cos(a) * 0.17, 0.95, hz + Math.sin(a) * 0.17), Q.setFromEuler(E), S.set(0.1, 0.34, 0.1));
+    f.crystal(M4, c, 0.8);
+    f.sprite(SP.dot, hx + Math.sin(a) * 0.55, 1.25, hz + Math.cos(a) * 0.55, 0.9, c, 0.42 + 0.08 * Math.sin(t * 9));
+    f.light(hx, 1.2, hz, c, 6, 5, 1.6);
+    if (f.rnd() < 0.25) this.motes(emo, hx + Math.sin(a) * 0.6, 1.2, hz + Math.cos(a) * 0.6, 1, 0.3);
+  }
+
+  private drawShot(v: RenderView, i: number, t: number): void {
+    const f = this.fx, r = f.rnd, a = v.arch[i]!, x = v.x[i]!, z = v.z[i]!, id = v.id[i]!, emo = v.state[i]! & 0x0f, team = v.team[i]!, y = 0.95;
+    let s = this.shots.get(id);
+    if (!s) {
+      this.shots.set(id, (s = { x, z, arch: a, emo, team, dx: Math.sin(v.yaw[i]!), dz: Math.cos(v.yaw[i]!), frame: 0, trail: 0 }));
+      f.bit({ k: SP.glint, x, y, z, c: EMO_HOT[emo]!, p: 3, s0: 0.2, s1: 0.8, life: 0.12 });
+      f.flash(x, y, z, EMO_MAIN[emo]!, 9, 4, 0.15);
+    }
+    const L = Math.hypot(x - s.x, z - s.z);
+    if (L > 1e-4) { s.dx = (x - s.x) / L; s.dz = (z - s.z) / L; }
+    // Crossing a field changes what it carries: it lights up as it does.
+    if (s.emo !== emo) { s.emo = emo; f.bit({ k: SP.glint, x, y, z, c: EMO_HOT[emo]!, p: 4, s0: 0.3, s1: 1.1, life: 0.16 }); f.mark(DC.shock, x, z, 0.9, EMO_MAIN[emo]!, 2, 0.1, 0.35); this.motes(emo, x, y, z, 6, 0.4); }
+    s.frame = this.n;
+    const main = EMO_MAIN[emo]!, hot = EMO_HOT[emo]!;
+    s.trail += L;
+    const px = s.x, pz = s.z;
+    while (s.trail > 0.2) {
+      s.trail -= 0.2;
+      const u = r(), qx = px + (x - px) * u, qz = pz + (z - pz) * u, j = a === MA.orb ? 0.22 : 0.09;
+      f.bit({ k: SP.dot, x: qx + (r() - 0.5) * j, y: y + (r() - 0.5) * j, z: qz + (r() - 0.5) * j, vx: (r() - 0.5) * 0.5, vz: (r() - 0.5) * 0.5, vy: r() * 0.4, c: main, p: 2.1, s0: a === MA.orb ? 0.26 : 0.15, s1: 0.02, life: 0.22 + r() * 0.3 });
+      if (r() < 0.3) this.motes(emo, qx, y - 0.1, qz, 1, 0.12);
+    }
+    s.x = x; s.z = z;
+    const e = this.style.toon ? 0.75 : 1;
+    if (a === MA.bolt) {
+      const l = 1.25;
+      f.sprite(SP.spark, x + s.dx * 0.28, y, z + s.dz * 0.28, 0.24, main, 4 * e, 0, 0, 0, -s.dx * l, 0, -s.dz * l);
+      f.sprite(SP.spark, x + s.dx * 0.26, y, z + s.dz * 0.26, 0.1, hot, 7 * e, 0, 0, 0, -s.dx * l * 0.55, 0, -s.dz * l * 0.55);
+      f.sprite(SP.dot, x, y, z, 0.62, main, 1.1);
+      f.light(x, y, z, main, 11, 5, 2);
+    } else if (a === MA.orb) {
+      const pulse = 1 + 0.07 * Math.sin(t * 17 + id);
+      f.sprite(SP.dot, x, y, z, 1.25 * pulse, main, 1.4);
+      f.sprite(SP.dot, x, y, z, 0.5 * pulse, hot, 5.5 * e);
+      f.sprite(SP.ring, x, y, z, 0.47 * pulse, main, 2.4 * e, 0, 0, 0.55);
+      for (let k = 0; k < 3; k++) { const q = t * 7 + (k * 6.283) / 3, h = Math.sin(t * 5 + k * 2) * 0.3; f.sprite(SP.dot, x + Math.cos(q) * 0.48, y + h, z + Math.sin(q) * 0.48, 0.14, hot, 4 * e); }
+      f.light(x, y, z, main, 17, 6.5, 2.4);
+    } else {
+      E.set(1.57, t * 14, 0, 'YXZ');
+      M4.compose(P.set(x, y, z), Q.setFromEuler(E), S.set(0.22, 1.2, 0.09));
+      f.crystal(M4, main, 1.6);
+      f.sprite(SP.dot, x, y, z, 1.1, main, 0.8);
+      f.light(x, y, z, main, 10, 5.5, 2);
+    }
+    f.decal(DC.pool, x, 0.05, z, a === MA.orb ? 1.5 : 1, main, 0.5, 0);
+    // Whose it is: a thorn-shaped tick under theirs.
+    if (team !== TEAM.players) f.decal(DC.unit, x, 0.06, z, 0.34, TEAM_C[team]!, 1.6, 0.4, 0, team);
+  }
+
+  private drawGround(v: RenderView, i: number, dt: number): void {
+    const f = this.fx, r = f.rnd, a = v.arch[i]!, x = v.x[i]!, z = v.z[i]!, id = v.id[i]!, st = v.state[i]!, team = v.team[i]!, emo = st & 0x0f;
+    const zone = a === MA.zone, puddle = zone && (st & 0x80) !== 0;
+    const grave = !zone && team === TEAM.neutral && v.maxHp[i]! <= 1;
+    const R = zone ? (puddle ? MAGE.landGriefRadius : MAGE.zoneRadius) : grave ? MAGE.graveRadius : st & 0x10 ? MAGE.bigFieldRadius : MAGE.fieldRadius;
+    let g = this.ground.get(id);
+    if (!g) {
+      this.ground.set(id, (g = { emo, x, z, r: R, age: grave ? 9 : 0, frame: 0 }));
+      if (!grave) { f.mark(DC.shock, x, z, R * 1.05, EMO_MAIN[emo]!, 2.4, 0.2, 0.45); f.flash(x, 0.8, z, EMO_MAIN[emo]!, 16, R + 3.5, 0.4); this.motes(emo, x, 0.2, z, 14, R * 0.9); }
+    }
+    g.age += dt; g.frame = this.n;
+    const left = v.hp[i]!, life = v.maxHp[i]! > 0 ? left / v.maxHp[i]! : 1;
+    const fade = grave ? 1 : Math.min(1, left / (zone ? 0.5 : 0.9));
+    f.field(x, z, R, emo, team, grave ? 1 : life, fade, hash(id), zone && !puddle ? 1 : 0, g.age);
+    const area = (R * R) / 4, n = dt * area * fade;
+    const at = (): [number, number] => { const q = r() * 6.283, d = Math.sqrt(r()) * R * 0.92; return [x + Math.cos(q) * d, z + Math.sin(q) * d]; };
+    const few = (rate: number) => { const q = rate * n; return Math.floor(q) + (r() < q % 1 ? 1 : 0); };
+    if (emo === 1) {
+      for (let k = few(15); k > 0; k--) { const [px, pz] = at(); this.motes(1, px, 0.08, pz, 1, 0.05); }
+      for (let k = few(9); k > 0; k--) { const [px, pz] = at(); f.bit({ k: SP.flame, x: px, y: 0.24, z: pz, vy: 0.25, c: EMO_MAIN[1]!, p: 1.7, s0: 0.12 + r() * 0.08, s1: 0.34 + r() * 0.16, life: 0.45 + r() * 0.3 }); }
+    } else if (emo === 2) {
+      for (let k = few(11); k > 0; k--) { const q = r() * 6.283; f.bit({ k: SP.smoke, x: x + Math.cos(q) * R * 0.95, y: 0.12, z: z + Math.sin(q) * R * 0.95, vy: 0.22 + r() * 0.35, c: C.copy(EMO_DEEP[2]!).lerp(EMO_MAIN[2]!, 0.16).clone(), p: 1.1, a: 0.42, s0: 0.25, s1: 0.6, life: 1.7, rot: r() * 6, tx: x, tz: z, spin: 1.5, pull: 0.75, back: true }); }
+    } else if (emo === 3) for (let k = few(34); k > 0; k--) { const [px, pz] = at(); this.motes(3, px, 0.1, pz, 1, 0.05); }
+    else if (emo === 4) {
+      for (let k = few(9); k > 0; k--) { const [px, pz] = at(); this.motes(4, px, 0.12, pz, 1, 0.05); }
+      // Shafts of light standing in it.
+      for (let k = 0; k < 5; k++) { const q = k * 1.257 + g.age * 0.12, d = R * (0.35 + 0.4 * hash(k + id)); f.sprite(SP.drop, x + Math.cos(q) * d, 0.02, z + Math.sin(q) * d, 0.3, GOLD, (0.13 + 0.05 * Math.sin(g.age * 1.6 + k * 2)) * fade, 0, 0, 0, 0, 2.1 + hash(k) * 0.7, 0); }
+    } else if (emo === 5) for (let k = few(9); k > 0; k--) { const [px, pz] = at(); this.motes(5, px, 0.1, pz, 1, 0.05); }
+    else if (emo === 6) for (let k = few(4); k > 0; k--) { const [px, pz] = at(); this.motes(6, px, 0.15, pz, 1, 0.05); }
+    else for (let k = few(12); k > 0; k--) { const [px, pz] = at(); this.motes(0, px, 0.1, pz, 1, 0.05); }
+    f.light(x, 0.9, z, EMO_MAIN[emo]!, (emo === 2 || emo === 4 ? 2 : 3) * fade * Math.min(1, area), R + 3.2, 1.1);
+  }
+
+  /** A wall spell: a row of standing shards, each emotion's own cut. */
+  private drawWall(v: RenderView, i: number, dt: number): void {
+    const f = this.fx, r = f.rnd, x = v.x[i]!, z = v.z[i]!, id = v.id[i]!, emo = v.state[i]! & 0x0f, team = v.team[i]!, yaw = v.yaw[i]!;
+    const left = v.hp[i]!, age = v.maxHp[i]! - left, main = EMO_MAIN[emo]!;
+    // The wall runs along its own local z.
+    const lx = Math.sin(yaw), lz = Math.cos(yaw);
+    const n = emo === 6 ? 7 : emo === 2 || emo === 5 ? 13 : 11, H = emo === 2 ? 1.75 : emo === 4 ? 1.9 : emo === 6 ? 1.3 : emo === 1 ? 1.25 : 1.5;
+    for (let k = 0; k < n; k++) {
+      const u = (k + 0.5) / n - 0.5, h1 = hash(id * 3.1 + k), h2 = hash(id + k * 7.7), d = u * (MAGE.wallLength - 0.3), side = (h2 - 0.5) * (emo === 6 || emo === 4 ? 0.06 : 0.3);
+      const rise = Math.max(0, Math.min(1, (age - Math.abs(u) * 0.16) / 0.16)), over = rise < 1 ? rise * (1.6 - 0.6 * rise) : 1, sink = Math.min(1, left / 0.4);
+      const g = over * sink;
+      if (g <= 0.02) continue;
+      const lean = emo === 6 || emo === 4 ? 0 : (h1 - 0.5) * (emo === 5 ? 1.1 : emo === 2 ? 0.75 : 0.5);
+      const w = (MAGE.wallLength / n) * (emo === 2 ? 0.75 : emo === 5 ? 0.8 : 1.12), hh = H * (emo === 6 ? 1 : 0.62 + 0.5 * h2);
+      E.set((h2 - 0.5) * (emo === 6 || emo === 4 ? 0 : 0.35) + lean, yaw, 0, 'YXZ');
+      M4.compose(P.set(x + lx * d + lz * side, -0.05 - (1 - g) * 0.3, z + lz * d - lx * side), Q.setFromEuler(E), S.set(w, hh * g, w * (0.8 + 0.4 * h1)));
+      f.crystal(M4, main, emo === 2 ? 0.5 : 0.85, Math.max(0, 0.5 - age * 3));
+    }
+    for (let k = 0; k < 3; k++) { const d = (k - 1) * MAGE.wallLength * 0.34; f.decal(DC.shadow, x + lx * d, 0.035, z + lz * d, 1.1, BLACK, 0, 0.5); f.decal(DC.pool, x + lx * d, 0.05, z + lz * d, 1.7, main, 0.5, 0); f.sprite(SP.dot, x + lx * d, 0.6, z + lz * d, 1.3, main, 0.12); }
+    // Whose wall: a mark at each end.
+    for (const e of [-1, 1]) f.decal(DC.unit, x + (lx * e * MAGE.wallLength) / 2, 0.06, z + (lz * e * MAGE.wallLength) / 2, 0.4, TEAM_C[team]!, 1.6, 0.6, 0, team);
+    const q = dt * (emo === 1 ? 26 : 13);
+    for (let k = Math.floor(q) + (r() < q % 1 ? 1 : 0); k > 0; k--) { const d = (r() - 0.5) * MAGE.wallLength; this.motes(emo, x + lx * d, 0.3 + r() * 0.8, z + lz * d, 1, 0.15); if (emo === 1) f.bit({ k: SP.flame, x: x + lx * d, y: 0.7, z: z + lz * d, vy: 0.9, c: main, p: 2, s0: 0.3, s1: 0.5, life: 0.5 }); }
+    f.light(x + lx, 1.1, z + lz, main, 9 * Math.min(1, left), 5.5, 1.3);
+    f.light(x - lx, 1.1, z - lz, main, 9 * Math.min(1, left), 5.5, 1.3);
+  }
+}
+
+function withFlash(g: THREE.BufferGeometry, max: number): THREE.BufferGeometry {
+  const q = new THREE.BufferGeometry();
+  q.index = g.index;
+  for (const k of Object.keys(g.attributes)) q.setAttribute(k, g.attributes[k]!);
+  q.setAttribute('iFlash', new THREE.InstancedBufferAttribute(new Float32Array(max), 1));
+  return q;
+}

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Wraithweave looks, playable</title>
+    <meta name="claude:search" content="A playable isometric mage arena that switches between four art styles while it runs: the current look, a grey misty one where only spells have colour, a candlelit crypt and an ink-outlined cartoon. Move with WASD, aim with the mouse, drop emotion fields and cast through them, or watch a demo mage fight." />
+    <link rel="icon" href="data:," />
+    <style>
+      html, body { margin: 0; height: 100%; background: #07090c; color: #d7dde4; font: 12px/1.35 ui-sans-serif, system-ui, sans-serif; overflow: hidden; overscroll-behavior: none; }
+      #game { position: fixed; inset: 0; touch-action: none; user-select: none; }
+      #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #8a949e; letter-spacing: .2em; text-transform: uppercase; font-size: 11px; pointer-events: none; }
+      #hud { position: fixed; inset: 0; pointer-events: none; }
+      #hud > * { pointer-events: auto; }
+      .panelbox { background: rgba(10, 13, 18, .82); border: 1px solid #263040; border-radius: 8px; backdrop-filter: blur(4px); box-sizing: border-box; }
+      #mbars { position: fixed; left: 12px; bottom: 12px; width: 330px; padding: 10px 12px; pointer-events: none; }
+      #mbars, #mside, #mpanel, #mpicker, #mhelp { background: rgba(10, 13, 18, .82); border: 1px solid #263040; border-radius: 8px; box-sizing: border-box; }
+      .bar { position: relative; height: 16px; background: #1a1f28; border-radius: 4px; overflow: hidden; }
+      .bar .fill { position: absolute; left: 0; top: 0; bottom: 0; background: #c94a4a; }
+      .bar .fill.shield { background: rgba(255, 216, 107, .55); }
+      .bar span { position: absolute; inset: 0; text-align: center; font-weight: 600; line-height: 16px; text-shadow: 0 1px 2px #000; }
+      .row { display: flex; gap: 8px; margin-top: 6px; }
+      .mini { position: relative; flex: 1; height: 10px; background: #1a1f28; border-radius: 3px; overflow: hidden; }
+      .mini .fill { position: absolute; left: 0; top: 0; bottom: 0; background: #7cc8ff; }
+      .mini span { position: absolute; inset: 0; font-size: 9px; line-height: 10px; text-align: center; color: #e6eef8; text-shadow: 0 1px 1px #000; }
+      #mslots { display: flex; gap: 6px; margin-top: 8px; }
+      .slot { position: relative; flex: 1; padding: 5px 6px; border: 2px solid var(--c); border-radius: 6px; background: color-mix(in srgb, var(--c) 18%, #0c1016); color: #eef2f6; font-weight: 600; }
+      .slot b { display: inline-block; min-width: 14px; margin-right: 5px; padding: 0 3px; border-radius: 3px; background: #0008; text-align: center; }
+      .slot i { position: absolute; right: 4px; top: 3px; font-style: normal; font-size: 10px; color: var(--c); }
+      #mground, #marm { margin-top: 6px; }
+      .dim { color: #7b8794; }
+      #mside { position: fixed; right: 12px; bottom: 12px; width: 300px; padding: 8px 10px; pointer-events: none; }
+      #mstatus { margin-bottom: 6px; color: #c9d1da; }
+      #mfoes { margin-bottom: 8px; }
+      #mfoes .foe { position: relative; padding: 1px 0 3px; }
+      #mfoes .foe i { position: absolute; left: 0; bottom: 0; height: 2px; background: #c94a4a; }
+      .pick { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 9px; color: #c9d1da; }
+      .pick select { flex: 1; background: #151b24; color: #d7dde4; border: 1px solid #2b3647; border-radius: 5px; padding: 4px; font: inherit; }
+      #mlog { font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: #d9e0e8; }
+      #mpanel { position: fixed; top: 10px; right: 10px; width: 216px; padding: 10px 12px 12px; }
+      #mpanel h1 { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: #9fe8d6; }
+      #mpanel button, #mpicker button { width: 100%; margin-top: 8px; background: #151b24; color: #d7dde4; border: 1px solid #2b3647; border-radius: 5px; padding: 5px 6px; font: inherit; cursor: pointer; }
+      #mpanel button:hover, #mpicker button:hover { border-color: #7ff0d8; }
+      .check { display: flex; align-items: center; gap: 6px; margin-top: 9px; color: #c9d1da; cursor: pointer; }
+      #mstats { margin-top: 10px; padding-top: 8px; border-top: 1px solid #222b38; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: #9aa6b2; white-space: pre-wrap; }
+      #mpicker { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 340px; padding: 14px; }
+      #mpicker h2, #mhelp h2 { margin: 0 0 10px; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: #9fe8d6; }
+      #mpicker .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+      #mpicker .grid button { margin: 0; border: 2px solid color-mix(in srgb, var(--c) 40%, #2b3647); }
+      #mpicker .grid button.on { border-color: var(--c); background: color-mix(in srgb, var(--c) 30%, #0c1016); font-weight: 700; }
+      #mhelp { position: fixed; left: 12px; top: 10px; width: 380px; padding: 12px 14px; }
+      #mhelp table { border-collapse: collapse; }
+      #mhelp th { text-align: left; padding: 2px 12px 2px 0; color: #e8edf2; white-space: nowrap; font-weight: 600; }
+      #mhelp td { padding: 2px 0; color: #aeb8c3; }
+      #mhelp p { color: #aeb8c3; margin: 10px 0 0; }
+      #looks { position: fixed; left: 0; right: 0; top: 0; z-index: 3; padding: 12px 12px 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; pointer-events: none; }
+      #looks button { pointer-events: auto; min-height: 44px; background: rgba(10, 13, 18, .84); color: #d7dde4; border: 1px solid #2b3647; border-radius: 6px; padding: 8px 14px; font: 600 13px/1.2 ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
+      #looks button:hover, #looks button:focus-visible { border-color: #9fc4dd; outline: none; }
+      #looks button.on { background: #dfe8ee; color: #10151b; border-color: #dfe8ee; }
+      #demoNote { flex-basis: 100%; margin: 2px 0 0; text-align: center; color: #e4ebf1; text-shadow: 0 1px 3px #000, 0 0 8px #000; font-size: 13px; }
+      body:not(.demo) #demoNote span { display: none; }
+      .demo #hud { display: none; }
+      #mpanel { top: 78px; }
+      #mhelp { top: 78px; }
+      @media (max-width: 860px) { #mside { display: none; } }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div id="game"></div>
+    <div id="loading">building the arena, a few seconds</div>
+    <div id="hud"></div>
+    <div id="looks" role="group" aria-label="Look">
+      <button data-look="today">Today</button><button data-look="ash">Ash and emotion</button><button data-look="crypt">Candlelit crypt</button><button data-look="ink">Ink and colour</button><button id="turn">Turn camera</button><button id="play">Play it yourself</button>
+      <p id="demoNote"><span>A demo mage is fighting. Press any key or click the arena to take over. </span><b id="perf"></b></p>
+    </div>
+    <script type="module" src="/src/looks/main.ts"></script>
+  </body>
+</html>

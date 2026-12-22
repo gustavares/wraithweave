@@ -41,12 +41,13 @@ function inlineModels(enabled: boolean): Plugin {
 export default defineConfig(({ mode }) => ({
   root,
   base: './',
-  plugins: [inlineModels(mode === 'artifact')],
+  plugins: [inlineModels(mode === 'artifact' || mode === 'looks')],
   resolve: { alias: gravemindAlias, dedupe: ['three'] },
   worker: { format: 'es' },
+  // `--mode looks` builds looks.html, the page that switches between looks, the same way.
   // The artifact build needs no public/ copy: its models are in the bundle.
-  publicDir: mode === 'artifact' ? false : 'public',
-  build: { target: 'es2022', outDir: mode === 'artifact' ? 'dist/artifact' : 'dist/game', emptyOutDir: true, chunkSizeWarningLimit: 1800 },
+  publicDir: mode === 'artifact' || mode === 'looks' ? false : 'public',
+  build: { target: 'es2022', outDir: mode === 'artifact' ? 'dist/artifact' : mode === 'looks' ? 'dist/looks' : 'dist/game', rolldownOptions: mode === 'looks' ? { input: join(root, 'looks.html') } : {}, emptyOutDir: true, chunkSizeWarningLimit: 1800 },
   server: { host: true, port: 5190, fs: { allow: [root, engine] } },
   preview: { host: true, port: 5190 }
 }));
