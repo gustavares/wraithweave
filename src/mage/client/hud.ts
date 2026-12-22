@@ -6,6 +6,10 @@
  */
 import { EMOTION_COLOR, EMOTION_LABEL, ENEMY_SETS, ENEMY_SET_LABEL, FIELD_EMOTIONS, MAGE, type Emotion, type EnemySet } from '../sim/config.js';
 import type { MageHud } from '../sim/game.js';
+import type { LookId } from '../../looks/styles.js';
+
+/** The looks the game offers (the study page has them all). */
+const LOOKS: readonly (readonly [LookId, string])[] = [['ash', 'Ash and emotion'], ['ink', 'Ink and colour'], ['today', 'Plain (fastest)']];
 
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 
@@ -14,6 +18,9 @@ export interface HudDeps {
   setCasterFields(on: boolean): void;
   /** Stand a family set (or the training cast) in the arena. */
   setEnemies(set: EnemySet): void;
+  /** The look showing at the start, and switching it. */
+  look: LookId;
+  setLook(id: LookId): void;
   restart(): void;
 }
 
@@ -53,6 +60,7 @@ export class Hud {
       </div>
       <div id="mpanel">
         <h1>Mage test</h1>
+        <label class="pick">Look <select id="mlook">${LOOKS.map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
         <button id="mpick">Pick 3 fields</button>
         <label class="pick">Enemies <select id="menemies">${ENEMY_SETS.map((s) => `<option value="${s}">${ENEMY_SET_LABEL[s]}</option>`).join('')}</select></label>
         <button id="mrespawn">Spawn them again</button>
@@ -87,6 +95,12 @@ export class Hud {
     this.enemySelect.addEventListener('change', () => {
       deps.setEnemies(this.enemySelect.value as EnemySet);
       this.enemySelect.blur();
+    });
+    const look = $('mlook') as HTMLSelectElement;
+    look.value = deps.look;
+    look.addEventListener('change', () => {
+      deps.setLook(look.value as LookId);
+      look.blur();
     });
     $('mrespawn').addEventListener('click', () => deps.setEnemies(this.enemySelect.value as EnemySet));
     $('mrestart').addEventListener('click', () => deps.restart());

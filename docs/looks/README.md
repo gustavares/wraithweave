@@ -1,21 +1,26 @@
 # Looks
 
-A study of how wraithweave could look, in the running mage test. Nothing here
-changes the game: `index.html` is as it was. `looks.html` plays the same sim
-with the same controls and switches between four drawings while it runs:
-Today, Ash and emotion, Candlelit crypt, Ink and colour. Waiting for Gus to
-pick one before it goes into the game.
+The game (`index.html`) opens on **Ash and emotion**; its panel's Look list
+switches to **Ink and colour** or to **Plain**, the drawing from before the
+looks, which is by far the fastest. The choice is kept in the browser. Gus,
+2026-12-22: in doubt between Ash and Ink, so start with one and be able to
+switch later.
 
-- `npm run dev`, then `/looks.html`; `npm run build:looks` writes `dist/looks/`
-  with the models inlined.
-- `?look=today|ash|crypt|ink`, `?demo=0`, `?scale=`, `?msaa=0|4`, `?lights=n`,
-  `?seed=`, `?enemies=`.
+`looks.html` is the study page: every look on buttons (Candlelit crypt too)
+over a demo mage. Both pages run `src/mage/main.ts`.
+
+- `npm run dev`, then `/` or `/looks.html`; `npm run build:looks` writes
+  `dist/looks/` with the models inlined.
+- `?look=today|ash|crypt|ink`, `?scale=`, `?msaa=0|4`, `?lights=n`; on the
+  study page also `?demo=0`.
 - `src/looks/styles.ts` holds each look as numbers. The figures, arena, rocks
   and stone texture are made in code (`sdf.ts`, `figures.ts`, `arena3d.ts`,
   `surfaces.ts`): no outside models or textures, so no licences to track.
-- A look draws through the engine's `PostPass` with no engine change, but it
-  uses shadows and up to 14 pooled point lights, past the phone budget in
-  `gravemind-engine/docs/mobile-budget.md` (PC and console game).
+- **Keep both looks open:** paint every surface in full colour and let the look
+  drain it (`sat` in `styles.ts`). Nothing may be made for one look only.
+- A look draws through the engine's `PostPass` with no engine change, but uses
+  shadows and 10 pooled point lights, past the phone budget in
+  `gravemind-engine/docs/mobile-budget.md` (this is a PC and console game).
 - Fields: the emotion is the colour and moving pattern of the fill; the team is
   the colour and shape of the edge (players smooth, enemies thorned, neutral
   dashed). The bright part of the edge is the time left.

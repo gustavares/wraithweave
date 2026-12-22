@@ -50,7 +50,7 @@ export class LookShow {
     };
     c(kits.mage, 'robe', [MA.mage], 2, { rim: 1.5 });
     c(kits.ally, 'robe', [MA.ally], 4, { rim: 1.3 });
-    c(kits.spirit, 'spirit', [MA.dummy, MA.spirit], 12, { rim: 2.2, opacity: style.toon ? 1 : 0.86 });
+    c(kits.spirit, 'spirit', [MA.dummy, MA.spirit], 12, { rim: 2.6, sat: Math.max(1, style.sat), lift: style.lift * (style.id === 'ash' ? 1.9 : 1.3), opacity: style.toon ? 1 : 0.9 });
     c(kits.sorcerer, 'robe', [MA.caster], 4, { rim: 1.5 });
     c(kits.beast, 'beast', [MA.beast], 8, { rim: 1.4, roughness: 0.95 });
     c(kits.demon, 'demon', [MA.demon, MA.boss], 6, { rim: 1.1, glow: style.toon ? 0xff7a30 : 0xff5a1a });

@@ -1,22 +1,23 @@
 /**
- * The mage test (index.html): the spell core of the mage game, played in a
- * training arena built from the kit copied from Revenant (src/kit): its
- * renderer setup, tiles, models, grade pass and glow sprites. The game runs
- * its own pure sim (src/mage/sim) on an InlineHost.
+ * The mage test: the spell core of the mage game, played in a training arena.
+ * The game runs its own pure sim (src/mage/sim) on an InlineHost; the camera
+ * turns in quarter turns (Z / C, or the right stick's click).
  *
- * New beside Revenant: the camera turns in quarter turns (Z / C, or the
- * right stick's click), and walls sink by the camera's actual view, not
- * Revenant's fixed one.
+ * Two pages run this file. index.html is the game: it opens on Ash and emotion
+ * and its panel switches to Ink and colour or to the plain drawing from before
+ * the looks (Gus, 2026-12-22: start with one, able to switch later).
+ * looks.html is the study page: every look on buttons, and a demo mage that
+ * fights until you touch a key.
  */
 import * as THREE from 'three';
-import { FrameCap, InlineHost, hashSeed } from 'gravemind/core';
+import { FrameCap, InlineHost, createRenderView, hashSeed } from 'gravemind/core';
 import { GameRenderer, PerfMeter, setupViewport } from 'gravemind/client';
 import type { RenderView } from 'gravemind/core';
 import { createGrade } from '../kit/client/grade.js';
 import { Halos } from '../kit/client/halos.js';
 import { Level as RoomView } from '../kit/client/level.js';
 import { loadModels } from '../kit/client/models.js';
-import { ARENA_ROOM } from './sim/arena.js';
+import { ARENA_ROOM, ARENA_SPOTS } from './sim/arena.js';
 import {
   DEFAULT_LOADOUT,
   EMOTION_COLOR,
@@ -38,6 +39,12 @@ import { MageFactory, type MageCommand, type MageHud, type MageWorld } from './s
 import { Hud } from './client/hud.js';
 import { MageInput } from './client/input.js';
 import { Marks } from './client/marks.js';
+import { ArenaShapes } from '../looks/arena3d.js';
+import { Demo } from '../looks/demo.js';
+import { Finish } from '../looks/pipeline.js';
+import { LookShow, buildKits, type Kits } from '../looks/show.js';
+import { STYLES, type LookId } from '../looks/styles.js';
+import { stoneTexture } from '../looks/surfaces.js';
 import {
   BEAST_COLOR,
   DEMON_COLOR,
@@ -56,6 +63,8 @@ import {
 
 const params = new URLSearchParams(location.search);
 const container = document.getElementById('game')!;
+/** looks.html: the study page, with its demo and every look. */
+const study = document.body.dataset.page === 'looks';
 
 /* ------------------------------------------------------------- loadout */
 const LOADOUT_KEY = 'wraithweave.loadout.v1';
@@ -69,9 +78,9 @@ function storedLoadout(): Emotion[] {
   return [...DEFAULT_LOADOUT];
 }
 let loadout = storedLoadout();
-let casterFields = params.get('caster') !== '0';
+let casterFields = study ? params.get('caster') === '1' : params.get('caster') !== '0';
 /** Which enemies stand in the arena (?enemies=beasts|unquiet|demons|sorcerers|hunters|mix). */
-let enemies: EnemySet = (ENEMY_SETS as readonly string[]).includes(params.get('enemies') ?? '') ? (params.get('enemies') as EnemySet) : 'training';
+let enemies: EnemySet = (ENEMY_SETS as readonly string[]).includes(params.get('enemies') ?? '') ? (params.get('enemies') as EnemySet) : study ? 'mix' : 'training';
 
 /* ----------------------------------------------------------------- sim */
 const seed = Number(params.get('seed') ?? hashSeed('mage', Date.now()));
@@ -98,11 +107,16 @@ const renderer = new GameRenderer({
   camera: { viewHeight: Number(params.get('vh') ?? 15), minZoom: 0.6, maxZoom: 1.8 },
   background: 0x05070a,
   fog: false,
-  post: gradeOn ? grade.pass : null,
+  post: null,
   onCustomEvent: (type, data) => onFx(type, data)
 });
 await renderer.ready;
 
+// What belongs to the game's own drawing, so it can be put away while a look shows.
+const ownLights: THREE.Object3D[] = [];
+renderer.scene.traverse((o) => {
+  if ((o as THREE.Light).isLight) ownLights.push(o);
+});
 // Revenant's warm light rig (src/main.ts): one directional, one hemisphere, one ambient.
 renderer.scene.traverse((o) => {
   const l = o as THREE.Light;
@@ -250,7 +264,51 @@ renderer.scene.add(roomView.root);
 
 const viewport = setupViewport({ onResize: (w, h, d) => renderer.resize(w, h, d), onVisibility: (v) => (v ? host.resume() : host.pause()) });
 void viewport;
+/* --------------------------------------------------------------- looks */
+const finish = new Finish(Number(params.get('msaa') ?? (dpr < 2 ? 4 : 2)));
+const emptyView = createRenderView(1);
+let kits: Kits | null = null;
+let shapes: ArenaShapes | null = null;
+let stone: THREE.Texture | null = null;
+const shows = new Map<LookId, LookShow>();
+const LOOK_KEY = 'wraithweave.look.v1';
+let look: LookId = 'today';
+let show: LookShow | null = null;
+function setLook(id: LookId): void {
+  look = id;
+  if (id !== 'today' && !shows.has(id)) {
+    kits ??= buildKits();
+    shapes ??= new ArenaShapes(ARENA_ROOM, ARENA_SPOTS.grave);
+    stone ??= stoneTexture();
+    const s = new LookShow(STYLES[id], shapes, kits, stone, ARENA_SPOTS.grave, params.has('lights') ? Number(params.get('lights')) : undefined);
+    shows.set(id, s);
+    renderer.scene.add(s.root);
+  }
+  show = shows.get(id) ?? null;
+  const own = id === 'today';
+  for (const l of ownLights) l.visible = own;
+  for (const [k, s] of shows) s.root.visible = k === id;
+  renderer.registry.root.visible = halos.mesh.visible = marks.root.visible = roomView.root.visible = own;
+  renderer.scene.background = new THREE.Color(own ? 0x05070a : STYLES[id].void);
+  const three = renderer.three as THREE.WebGLRenderer;
+  three.shadowMap.enabled = !own;
+  three.shadowMap.type = THREE.PCFShadowMap;
+  if (!own) finish.setStyle(STYLES[id]);
+  renderer.setPost(own ? (gradeOn ? grade.pass : null) : finish);
+  show?.clear();
+  document.body.dataset.look = id;
+  for (const b of document.querySelectorAll<HTMLElement>('#looks button')) b.classList.toggle('on', b.dataset.look === id);
+}
 await renderer.warmUp();
+function storedLook(): string | null {
+  try {
+    return study ? null : localStorage.getItem(LOOK_KEY);
+  } catch {
+    return null;
+  }
+}
+const first = (params.get('look') ?? storedLook() ?? 'ash') as LookId;
+setLook(first === 'today' || Object.hasOwn(STYLES, first) ? first : 'ash');
 document.getElementById('loading')?.remove();
 const meter = new PerfMeter({ renderer });
 
@@ -269,6 +327,15 @@ const hud = new Hud(document.getElementById('hud')!, {
     casterFields = on;
     send('casterFields', { on });
   },
+  look,
+  setLook: (id) => {
+    setLook(id);
+    try {
+      localStorage.setItem(LOOK_KEY, id);
+    } catch {
+      /* storage off */
+    }
+  },
   setEnemies: (set) => {
     enemies = set;
     send('spawn', { set });
@@ -280,6 +347,7 @@ function restart(): void {
   host.restart(seed + host.tick + 1);
   startRun();
   lastPos.clear();
+  show?.clear();
   const s = host.world.store;
   const m = s.slot(host.world.state.mage);
   renderer.rig.snapTo(s.x[m]!, s.z[m]!);
@@ -317,6 +385,10 @@ const input = new MageInput({
 /* ------------------------------------------------------------------ fx */
 let lastView: RenderView | null = null;
 function onFx(type: string, data: unknown): void {
+  if (show) {
+    show.event(type, data);
+    return;
+  }
   marks.event(type, data);
   const d = data as { from?: number; to?: number; emo?: number };
   if (lastView && (type === 'hand' || type === 'steal') && d.from !== undefined && d.to !== undefined)
@@ -336,6 +408,47 @@ function covers(wx: number, wz: number): boolean {
   return depth > -0.2 && depth < 3.2 && side < 1.6;
 }
 
+/* ---------------------------------------------------------------- demo */
+const demo = new Demo(send, study && params.get('demo') !== '0');
+const playButton = document.getElementById('play');
+const stopDemo = (): void => {
+  if (!demo.on) return;
+  demo.on = false;
+  document.body.classList.remove('demo');
+  if (playButton) playButton.textContent = 'Watch the demo';
+};
+if (demo.on) document.body.classList.add('demo');
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab' && e.key !== 'Enter' && !(e.target as HTMLElement | null)?.closest?.('#looks')) stopDemo();
+});
+renderer.inputSurface.addEventListener('pointerdown', stopDemo);
+for (const b of document.querySelectorAll<HTMLElement>('#looks button')) b.addEventListener('click', () => {
+  setLook(b.dataset.look as LookId);
+  b.blur();
+});
+playButton?.addEventListener('click', () => {
+  if (demo.on) stopDemo();
+  else {
+    demo.on = true;
+    document.body.classList.add('demo');
+    playButton.textContent = 'Play it yourself';
+  }
+  playButton.blur();
+});
+document.getElementById('turn')?.addEventListener('click', () => rig.rotateBy(Math.PI / 2));
+
+/* ---------------------------------------------------------------- pace */
+// Frames running late: draw the scene a little smaller, and back up when there is room.
+let late = 0;
+const auto = params.get('scale') === null;
+if (!auto) finish.setScale(Number(params.get('scale')));
+function pace(dt: number): void {
+  if (!auto) return;
+  late = late * 0.97 + dt * 0.03;
+  if (elapsed < 2) return;
+  if (late > 1 / 42 && finish.scale > 0.55) { finish.setScale(Math.max(0.55, finish.scale - 0.15)); late = 1 / 58; }
+}
+
 /* ---------------------------------------------------------------- loop */
 const cap = new FrameCap({ maxFps: 60 });
 const glow = new THREE.Color();
@@ -345,7 +458,8 @@ let fpsAcc = 0;
 let fpsN = 0;
 rig.snapTo(mageX, mageZ);
 
-const debug = { frames: 0, drawCalls: 0, hud: undefined as MageHud | undefined, fps: 0, mage: { x: 0, z: 0 }, yaw: 0, host, send };
+/** `dry` runs the fight without drawing it (tests skip ahead with it). */
+const debug = { fake: null as RenderView | null, makeView: createRenderView, dry: false, setLook, look: () => look, renderer, finish, demo, rig, triangles: 0, frames: 0, drawCalls: 0, hud: undefined as MageHud | undefined, fps: 0, mage: { x: 0, z: 0 }, yaw: 0, host, send };
 (window as unknown as { __mage: typeof debug }).__mage = debug;
 
 function frame(now: number): void {
@@ -357,15 +471,19 @@ function frame(now: number): void {
   meter.frameStart(now);
   const dt = Math.min(0.1, step);
   elapsed += dt;
-  input.update(dt);
-  const view = host.frame(dt);
+  if (!demo.on) input.update(dt);
+  demo.update(host.tick, { x: mageX, z: mageZ }, host.state as MageHud | undefined, lastView);
+  const view = debug.fake ?? host.frame(dt);
   lastView = view;
   const events = host.drainEvents();
   const h = host.state as MageHud | undefined;
   hud.setPad(input.device === 'pad');
   hud.update(h);
   if (h) for (const f of h.foes) if (f.family === 'unquiet') spiritEmo.set(f.id, f.emo);
-  renderer.consumeEvents(events);
+  if (show) {
+    for (const e of events) if (e.kind === 'burst') show.burst(e.x, e.z, e.color, e.count);
+    renderer.consumeEvents(events.filter((e) => e.kind !== 'burst'));
+  } else renderer.consumeEvents(events);
 
   halos.begin(renderer.camera);
   for (let i = 0; i < view.count; i++) {
@@ -400,7 +518,8 @@ function frame(now: number): void {
     }
   }
   halos.flush();
-  rig.follow(mageX, mageZ, dt);
+  if (debug.fake) rig.snapTo(12, 8);
+  else rig.follow(mageX, mageZ, dt);
   // The camera's ground direction toward the viewer, for the wall cut.
   {
     const c = renderer.camera.position;
@@ -417,11 +536,20 @@ function frame(now: number): void {
   marks.aim.z = input.aim.z;
   marks.aim.drop = input.dropping >= 0 ? (loadout[input.dropping] ?? -1) : -1;
   marks.update(view, dt, elapsed, { x: mageX, z: mageZ });
-  renderer.render(view, dt, elapsed);
+  if (show) {
+    const aim = demo.on ? demo.aim : marks.aim;
+    show.update(view, h, dt, elapsed, { mageX, mageZ, viewX, viewZ, camX: rig.target.x, camZ: rig.target.z, aim });
+    finish.zoomHeight = rig.visibleHeight;
+    finish.final.uniforms.uFocus!.value.set(mageX, 0, mageZ);
+    pace(dt);
+  } else if (demo.on) Object.assign(marks.aim, demo.aim);
+  if (debug.dry) rig.update(dt);
+  else renderer.render(show ? emptyView : view, dt, elapsed);
   meter.frameEnd();
 
   debug.frames++;
   debug.drawCalls = renderer.drawCalls;
+  debug.triangles = renderer.triangles;
   debug.hud = h;
   debug.mage.x = mageX;
   debug.mage.z = mageZ;
@@ -432,7 +560,9 @@ function frame(now: number): void {
     debug.fps = Math.round(fpsN / fpsAcc);
     fpsAcc = 0;
     fpsN = 0;
-    hud.stats(`${debug.fps} fps · ${renderer.drawCalls} draws\nmage ${MAGE_VERSION} · config ${MAGE_HASH.toString(16)}`);
+    const perf = document.getElementById('perf');
+    if (perf) perf.textContent = `${debug.fps} frames a second${show && finish.scale < 1 ? `, scene drawn at ${Math.round(finish.scale * 100)}%` : ''}`;
+    hud.stats(`${debug.fps} fps · ${renderer.drawCalls} draws · scene at ${Math.round((show ? finish.scale : 1) * 100)}%\nmage ${MAGE_VERSION} · config ${MAGE_HASH.toString(16)}`);
   }
   requestAnimationFrame(frame);
 }

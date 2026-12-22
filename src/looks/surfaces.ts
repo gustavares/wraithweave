@@ -14,6 +14,8 @@ export interface SurfaceOptions {
   tint?: number;
   /** Brightens the surface's own colour: figures stand out from the floor by it. */
   lift?: number;
+  /** How much of its colour it keeps, over the look's own: things that carry an emotion keep it all. */
+  sat?: number;
   /** Detail texture laid over the ground plane. */
   detail?: THREE.Texture;
   opacity?: number;
@@ -41,7 +43,7 @@ export function surface(s: Style, o: SurfaceOptions = {}): Surface {
     uFlashC: { value: new THREE.Color(0xffffff) }
   };
   m.userData.u = u;
-  const fixed = { uSat: { value: s.sat }, uBright: { value: s.bright }, uSharp: { value: s.rim.sharp }, uAoK: { value: s.toon ? 0.55 : 1 }, uDetail: { value: o.detail ?? null } };
+  const fixed = { uSat: { value: o.sat ?? s.sat }, uBright: { value: s.bright }, uSharp: { value: s.rim.sharp }, uAoK: { value: s.toon ? 0.55 : 1 }, uDetail: { value: o.detail ?? null } };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u, fixed);
     sh.vertexShader = sh.vertexShader

@@ -13,6 +13,9 @@ Today the repo holds the mage test: the spell core in a training arena
   `Math.random`, no module-level mutable state). Every number lives in
   `MAGE` (`src/mage/sim/config.ts`).
 - `src/mage/client/` and `src/mage/main.ts` — the page (`index.html`).
+- `src/looks/` — how the game is drawn: Ash and emotion (the default) and Ink
+  and colour, switchable in the panel; `docs/looks/README.md`. `looks.html` is
+  the study page with every look.
 - `src/kit/` — pieces copied from Revenant (level format, room builder,
   grade pass, glow sprites, room view and wall cut, model loading); its
   README lists them. They evolve here on their own now.
@@ -32,6 +35,7 @@ Today the repo holds the mage test: the spell core in a training arena
   `dist/game/`.
 - `npm run build:artifact` — `dist/artifact/` with the models inlined, for a
   claude.ai artifact (artifacts do not serve `.glb`).
+- `npm run build:looks` — `dist/looks/`, the study page for an artifact.
 - `npm run smoke` — after `build`: the page in headless Chromium
   (SwiftShader), keyboard, mouse and a stubbed gamepad, screenshots to
   `dist/smoke/`. Needs a Playwright Chromium (`/opt/pw-browsers` or

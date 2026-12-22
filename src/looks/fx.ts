@@ -196,6 +196,13 @@ export class Fx {
   constructor(readonly style: Style, lights = 10) {
     this.u.toon.value = style.toon ? 1 : 0;
     this.u.power.value = style.spell;
+    if (style.toon) {
+      // Flat fills carry the colour alone, so those that look alike to
+      // red-green colour blindness step in lightness: Rage dark, Envy between, Hope pale; Fear above Grief.
+      const m: Record<number, number> = { 1: 0xe22f14, 2: 0xb084ff, 4: 0xffd470, 5: 0x86c81e }, d: Record<number, number> = { 1: 0x260402, 2: 0x47256e, 4: 0x94702a, 5: 0x33500c };
+      this.u.M.value = EMO_MAIN.map((c, i) => (m[i] ? lin(m[i]) : c));
+      this.u.D.value = EMO_DEEP.map((c, i) => (d[i] ? lin(d[i]) : c));
+    }
     const pre = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation, toneMapped: false } as const;
     const mat = (vertexShader: string, fragmentShader: string, extra: Partial<THREE.ShaderMaterialParameters> = {}) => new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: this.u, ...pre, ...extra });
     const quad = new THREE.PlaneGeometry(2, 2), ground = new THREE.PlaneGeometry(2, 2);
