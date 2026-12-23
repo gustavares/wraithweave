@@ -260,7 +260,7 @@ describe('the Unquiet: fed by their emotion, hurt by its opposite', () => {
     expect(r.foes()).toHaveLength(0);
     const store = r.world.store;
     let found = -1;
-    for (let i = 0; i < store.count; i++) if (store.arch[i] === MA.field && store.team[i] === TEAM.neutral && store.state[i] === EMO.grief && Math.abs(store.x[i]! - LANE.target.x) < 1.5) found = i;
+    for (let i = 0; i < store.count; i++) if (store.arch[i] === MA.field && store.team[i] === TEAM.neutral && (store.state[i]! & 0x0f) === EMO.grief && Math.abs(store.x[i]! - LANE.target.x) < 1.5) found = i;
     expect(found).toBeGreaterThanOrEqual(0);
     // A plain bolt sent through it now carries Grief.
     r.foe({ family: 'beast', x: 18, z: 9.5 });

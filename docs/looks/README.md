@@ -24,3 +24,8 @@ over a demo mage. Both pages run `src/mage/main.ts`.
 - Fields: the emotion is the colour and moving pattern of the fill; the team is
   the colour and shape of the edge (players smooth, enemies thorned, neutral
   dashed). The bright part of the edge is the time left.
+
+Fields with a shape of their own (Rage's crack, Grief's pool) reach the field
+shader as a layer of a texture made from the rules' own grid
+(`src/mage/client/shapes.ts`), so the drawn edge is where the effect ends; the
+low wall of light and Plain's outline are traced from the same grid.

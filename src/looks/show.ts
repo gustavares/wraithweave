@@ -3,6 +3,8 @@
  * game's own drawing reads, and draws them with the rebuilt arena, the
  * sculpted figures and the effects of fx.ts. It decides nothing about the game.
  */
+import { FieldShapes, shapeCut, spotIn, viewAge } from '../mage/client/shapes.js';
+import { shapeGrown } from '../mage/sim/shapes.js';
 import * as THREE from 'three';
 import type { RenderView } from 'gravemind/core';
 import { EMOTION_COLOR, MA, MAGE, TEAM, UNIT, UNIT_ARCHES } from '../mage/sim/config.js';
@@ -40,8 +42,8 @@ export class LookShow {
   private last: { view: RenderView | null } = { view: null };
   private mageEmo = 0;
 
-  constructor(readonly style: Style, readonly shapes: ArenaShapes, kits: Kits, detail: THREE.Texture, graveAt: { x: number; z: number }, lights?: number) {
-    this.fx = new Fx(style, lights ?? (style.id === 'crypt' ? 14 : 10));
+  constructor(readonly style: Style, readonly shapes: ArenaShapes, kits: Kits, detail: THREE.Texture, graveAt: { x: number; z: number }, private readonly areas: FieldShapes, lights?: number) {
+    this.fx = new Fx(style, lights ?? (style.id === 'crypt' ? 14 : 10), areas.texture);
     this.arena = new Arena3D(shapes, style, detail, graveAt);
     const c = (kit: FigureKit, kind: Kind, archs: readonly number[], max: number, o = {}, scale = 1) => {
       const crowd = new Crowd(kit, kind, style, max, { lift: style.lift, ...o });
@@ -210,7 +212,10 @@ export class LookShow {
       f.decal(DC.reticle, o.aim.x, 0.075, o.aim.z, 0.42, WHITE, toon ? 1 : 0.9, 0.5);
       if (o.aim.drop >= 0) {
         f.decal(DC.range, o.mageX, 0.05, o.mageZ, MAGE.fieldRange, WHITE, 0.25, 0);
-        f.field(o.aim.x, o.aim.z, MAGE.fieldRadius, o.aim.drop, TEAM.players, 1, 0.7, 1, 2, 1);
+        const at = this.areas.aim(o.aim.drop, o.mageX, o.mageZ, o.aim.x, o.aim.z, 0, hud?.shapes ?? true);
+        // A pool shows both where it is poured and how far it will spread.
+        if (at.d?.shape.kind === 'pool') f.field(at.x, at.z, MAGE.fieldRadius, o.aim.drop, TEAM.players, 1, 0.7, 1, 2, 1, at.d, shapeCut(at.d.shape, 0));
+        f.field(at.x, at.z, MAGE.fieldRadius, o.aim.drop, TEAM.players, 1, 0.7, 1, 2, 1, at.d, at.d ? shapeCut(at.d.shape, 1e3) : 0);
       }
     }
 
@@ -354,17 +359,18 @@ export class LookShow {
     const zone = a === MA.zone, puddle = zone && (st & 0x80) !== 0;
     const grave = !zone && team === TEAM.neutral && v.maxHp[i]! <= 1;
     const R = zone ? (puddle ? MAGE.landGriefRadius : MAGE.zoneRadius) : grave ? MAGE.graveRadius : st & 0x10 ? MAGE.bigFieldRadius : MAGE.fieldRadius;
+    const d = zone ? undefined : this.areas.get(v, i), age = viewAge(v, i);
     let g = this.ground.get(id);
     if (!g) {
       this.ground.set(id, (g = { emo, x, z, r: R, age: grave ? 9 : 0, frame: 0 }));
-      if (!grave) { f.mark(DC.shock, x, z, R * 1.05, EMO_MAIN[emo]!, 2.4, 0.2, 0.45); f.flash(x, 0.8, z, EMO_MAIN[emo]!, 16, R + 3.5, 0.4); this.motes(emo, x, 0.2, z, 14, R * 0.9); }
+      if (!grave) { f.mark(DC.shock, x, z, d ? R * 0.6 : R * 1.05, EMO_MAIN[emo]!, 2.4, 0.2, 0.45); f.flash(x, 0.8, z, EMO_MAIN[emo]!, 16, R + 3.5, 0.4); this.motes(emo, x, 0.2, z, 14, R * 0.9); }
     }
     g.age += dt; g.frame = this.n;
     const left = v.hp[i]!, life = v.maxHp[i]! > 0 ? left / v.maxHp[i]! : 1;
     const fade = grave ? 1 : Math.min(1, left / (zone ? 0.5 : 0.9));
-    f.field(x, z, R, emo, team, grave ? 1 : life, fade, hash(id), zone && !puddle ? 1 : 0, g.age);
-    const area = (R * R) / 4, n = dt * area * fade;
-    const at = (): [number, number] => { const q = r() * 6.283, d = Math.sqrt(r()) * R * 0.92; return [x + Math.cos(q) * d, z + Math.sin(q) * d]; };
+    f.field(x, z, R, emo, team, grave ? 1 : life, fade, hash(id), zone && !puddle ? 1 : 0, g.age, d, d ? shapeCut(d.shape, age) : 0);
+    const area = ((R * R) / 4) * (d?.shape.kind === 'pool' ? shapeGrown('pool', age) * MAGE.shapes.pool.full : 1), n = dt * area * fade;
+    const at = (): [number, number] => { if (d) return spotIn(d, age, r); const q = r() * 6.283, w = Math.sqrt(r()) * R * 0.92; return [x + Math.cos(q) * w, z + Math.sin(q) * w]; };
     const few = (rate: number) => { const q = rate * n; return Math.floor(q) + (r() < q % 1 ? 1 : 0); };
     if (emo === 1) {
       for (let k = few(15); k > 0; k--) { const [px, pz] = at(); this.motes(1, px, 0.08, pz, 1, 0.05); }
@@ -379,7 +385,11 @@ export class LookShow {
     } else if (emo === 5) for (let k = few(9); k > 0; k--) { const [px, pz] = at(); this.motes(5, px, 0.1, pz, 1, 0.05); }
     else if (emo === 6) for (let k = few(4); k > 0; k--) { const [px, pz] = at(); this.motes(6, px, 0.15, pz, 1, 0.05); }
     else for (let k = few(12); k > 0; k--) { const [px, pz] = at(); this.motes(0, px, 0.1, pz, 1, 0.05); }
-    f.light(x, 0.9, z, EMO_MAIN[emo]!, (emo === 2 || emo === 4 ? 2 : 3) * fade * Math.min(1, area), R + 3.2, 1.1);
+    if (d?.shape.kind === 'crack') {
+      // A long thing lit from two places along it.
+      const p = d.shape.path, n1 = Math.floor(p.length * 0.25), n2 = Math.floor(p.length * 0.72);
+      for (const q of [p[n1]!, p[n2]!]) f.light(q.x, 0.9, q.z, EMO_MAIN[emo]!, 2.2 * fade, R + 2.6, 1.1);
+    } else f.light(x, 0.9, z, EMO_MAIN[emo]!, (emo === 2 || emo === 4 ? 2 : 3) * fade * Math.min(1, area), R + 3.2, 1.1);
   }
 
   /** A wall spell: a row of standing shards, each emotion's own cut. */

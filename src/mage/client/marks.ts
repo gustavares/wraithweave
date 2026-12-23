@@ -6,6 +6,7 @@
  */
 import * as THREE from 'three';
 import type { RenderView } from 'gravemind/core';
+import { shapeCut, trace, viewAge, type DrawnShape, type FieldShapes } from './shapes.js';
 import { EMOTION_COLOR, MA, MAGE, TEAM, TEAM_COLOR, UNIT, UNIT_ARCHES } from '../sim/config.js';
 
 const tmpM = new THREE.Matrix4();
@@ -65,7 +66,71 @@ interface Fx {
   life: number;
 }
 
+/** Traced ground: filled shapes and their outlines, rebuilt every frame in one mesh. */
+class Ground {
+  readonly mesh: THREE.Mesh;
+  private readonly pos = new Float32Array(60000 * 3);
+  private readonly col = new Float32Array(60000 * 3);
+  private n = 0;
+  constructor() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('color', new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage));
+    const m = additive();
+    m.vertexColors = true;
+    m.side = THREE.DoubleSide;
+    this.mesh = new THREE.Mesh(g, m);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1;
+  }
+  begin(): void {
+    this.n = 0;
+  }
+  private put(x: number, y: number, z: number): void {
+    if (this.n >= this.pos.length) return;
+    this.pos[this.n] = x;
+    this.pos[this.n + 1] = y;
+    this.pos[this.n + 2] = z;
+    this.col[this.n] = tmpC.r;
+    this.col[this.n + 1] = tmpC.g;
+    this.col[this.n + 2] = tmpC.b;
+    this.n += 3;
+  }
+  fill(d: DrawnShape, cut: number, y: number, color: number, strength: number): void {
+    const t = trace(d, cut);
+    tmpC.set(color).multiplyScalar(strength);
+    for (let i = 0; i < t.triN; i += 2) this.put(t.tris[i]!, y, t.tris[i + 1]!);
+  }
+  line(d: DrawnShape, cut: number, y: number, color: number, strength: number, width = 0.13): void {
+    const t = trace(d, cut);
+    tmpC.set(color).multiplyScalar(strength);
+    for (let i = 0; i < t.lineN; i += 4) {
+      const ax = t.lines[i]!;
+      const az = t.lines[i + 1]!;
+      const bx = t.lines[i + 2]!;
+      const bz = t.lines[i + 3]!;
+      const l = Math.hypot(bx - ax, bz - az);
+      if (l < 1e-5) continue;
+      const nx = ((bz - az) / l) * width * 0.5;
+      const nz = (-(bx - ax) / l) * width * 0.5;
+      for (const [x, z, s] of [[ax, az, 1], [bx, bz, 1], [bx, bz, -1], [ax, az, 1], [bx, bz, -1], [ax, az, -1]] as const) this.put(x + nx * s, y, z + nz * s);
+    }
+  }
+  end(): void {
+    const g = this.mesh.geometry;
+    g.setDrawRange(0, this.n / 3);
+    this.mesh.visible = this.n > 0;
+    for (const k of ['position', 'color'] as const) {
+      const a = g.attributes[k] as THREE.BufferAttribute;
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, this.n);
+      a.needsUpdate = true;
+    }
+  }
+}
+
 export class Marks {
+  private readonly ground = new Ground();
   readonly root = new THREE.Group();
   private readonly discs = new Layer(flat(new THREE.CircleGeometry(1, 48)), 48, 1);
   private readonly rings = new Layer(flat(new THREE.RingGeometry(0.92, 1, 64)), 128, 2);
@@ -78,7 +143,7 @@ export class Marks {
   /** The aim reticle and the preview of where a field would drop. */
   aim = { x: 0, z: 0, on: false, drop: -1 };
 
-  constructor() {
+  constructor(private readonly areas: FieldShapes) {
     // A swing's arc (centred on +Z after flat(), so yaw turns it to the swing's heading): the staff's arc wide, from 0.4 to 1 of the reach (scaled per swing).
     const arc = flat(new THREE.RingGeometry(0.4, 1, 24, 1, -Math.PI / 2 - MAGE.staffArc, MAGE.staffArc * 2));
     this.arcs = new Layer(arc, 16, 3);
@@ -91,7 +156,7 @@ export class Marks {
     this.chains = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
     this.chains.frustumCulled = false;
     this.chains.renderOrder = 4;
-    this.root.add(this.discs.mesh, this.rings.mesh, this.arcs.mesh, this.chains);
+    this.root.add(this.ground.mesh, this.discs.mesh, this.rings.mesh, this.arcs.mesh, this.chains);
   }
 
   /** A custom fx event from the sim. */
@@ -113,7 +178,8 @@ export class Marks {
     if (a >= 0 && b >= 0) this.lines.push({ ax: view.x[a]!, az: view.z[a]!, bx: view.x[b]!, bz: view.z[b]!, color, t: 0 });
   }
 
-  update(view: RenderView, dt: number, elapsed: number, mage: { x: number; z: number }): void {
+  update(view: RenderView, dt: number, elapsed: number, mage: { x: number; z: number }, shaped: boolean): void {
+    this.ground.begin();
     this.discs.begin();
     this.rings.begin();
     this.arcs.begin();
@@ -134,6 +200,15 @@ export class Marks {
         const left = view.hp[i]!;
         const fade = grave ? 1 : Math.min(1, left / 1.5);
         const breathe = 0.85 + 0.15 * Math.sin(elapsed * 2.4 + x);
+        const d = this.areas.get(view, i);
+        if (d) {
+          const cut = shapeCut(d.shape, viewAge(view, i));
+          this.ground.fill(d, cut, 0.03, EMOTION_COLOR[emo]!, 0.22 * fade * breathe);
+          this.ground.line(d, cut, 0.05, TEAM_COLOR[team]!, 0.9 * fade);
+          // The same timer: an inner outline that closes in.
+          if (!grave) this.ground.line(d, cut * (d.shape.kind === 'pool' ? 0.8 * life : life), 0.05, EMOTION_COLOR[emo]!, 0.45 * fade, 0.08);
+          continue;
+        }
         this.discs.add(x, 0.03, z, r, EMOTION_COLOR[emo]!, 0.22 * fade * breathe);
         this.rings.add(x, 0.05, z, r, TEAM_COLOR[team]!, 0.9 * fade);
         // The inner ring shrinks with the life left: a timer you can read on the ground.
@@ -164,7 +239,15 @@ export class Marks {
     if (this.aim.on) {
       this.rings.add(mage.x, 0.04, mage.z, MAGE.fieldRange, 0xffffff, 0.08);
       this.rings.add(this.aim.x, 0.08, this.aim.z, 0.35, 0xffffff, 0.8);
-      if (this.aim.drop >= 0) this.rings.add(this.aim.x, 0.08, this.aim.z, MAGE.fieldRadius, EMOTION_COLOR[this.aim.drop]!, 0.6);
+      if (this.aim.drop >= 0) {
+        const at = this.areas.aim(this.aim.drop, mage.x, mage.z, this.aim.x, this.aim.z, 0, shaped);
+        const color = EMOTION_COLOR[this.aim.drop]!;
+        if (at.d) {
+          // A pool shows both where it is poured and how far it will spread.
+          if (at.d.shape.kind === 'pool') this.ground.line(at.d, shapeCut(at.d.shape, 0), 0.08, color, 0.6);
+          this.ground.line(at.d, shapeCut(at.d.shape, 1e3), 0.08, color, 0.6);
+        } else this.rings.add(at.x, 0.08, at.z, MAGE.fieldRadius, color, 0.6);
+      }
     }
     for (let k = this.fx.length - 1; k >= 0; k--) {
       const f = this.fx[k]!;
@@ -177,6 +260,7 @@ export class Marks {
       if (f.kind === 'ring') this.rings.add(f.x, 0.09, f.z, f.r * (0.4 + 0.6 * u), f.color, 1 - u);
       else this.arcs.add(f.x, 0.1, f.z, f.r, f.color, (1 - u) * 0.9, f.yaw);
     }
+    this.ground.end();
     this.discs.end();
     this.rings.end();
     this.arcs.end();

@@ -49,6 +49,16 @@ All from the decisions on the "Mage game so far" page:
   picker, kept in `localStorage` `wraithweave.loadout.v1`). Team-owned in
   your team's colour, about 8 s each, 3 at most (a new one replaces the
   oldest), dropped where you aim. The grave is a neutral permanent field.
+- **Two shapes under test** (Gus, 2026-12-23): Rage is a long crack and Grief
+  a spreading pool; the other four are circles. The emotion sets the shape,
+  the aim turns it, walls stop it and a doorway lets it through. The crack
+  opens both ways from the aim, a third of it back toward you, and covers its
+  circle's ground. The pool starts at 0.3 of its circle's ground and reaches
+  1.5 times it in 6 s, leaning the way it was aimed. Every rule asks the shape
+  (`inField`), and the client draws the same grid. The panel's Areas list
+  (`?shapes=0`) turns every new field back into a circle to compare. This
+  arena has two blocks and no doorway: that case is only in
+  `test/shapes.test.ts`.
 - **Standing effects,** ally side and enemy side, for every field.
 - **Two-field order:** a Bolt or Orb carries the first field it crosses
   and lands as the second.

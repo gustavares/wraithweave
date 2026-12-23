@@ -186,7 +186,7 @@ describe('mage sim: casts', () => {
 
   it('a zone on a field makes a bigger, longer field of it; a plain zone is ghost damage', () => {
     const r = lane([EMO.rage, EMO.grief, EMO.hope]);
-    r.drop(0, 12, 9.5);
+    r.drop(2, 12, 9.5);
     r.send('cast', { shape: 'zone', x: 12, z: 9.5 });
     r.step(1);
     let big = 0;

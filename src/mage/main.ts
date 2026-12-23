@@ -20,6 +20,7 @@ import { loadModels } from '../kit/client/models.js';
 import { ARENA_ROOM, ARENA_SPOTS } from './sim/arena.js';
 import {
   DEFAULT_LOADOUT,
+  EMO,
   EMOTION_COLOR,
   ENEMY_SETS,
   FIELD_EMOTIONS,
@@ -39,6 +40,7 @@ import { MageFactory, type MageCommand, type MageHud, type MageWorld } from './s
 import { Hud } from './client/hud.js';
 import { MageInput } from './client/input.js';
 import { Marks } from './client/marks.js';
+import { FieldShapes } from './client/shapes.js';
 import { ArenaShapes } from '../looks/arena3d.js';
 import { Demo } from '../looks/demo.js';
 import { Finish } from '../looks/pipeline.js';
@@ -75,9 +77,12 @@ function storedLoadout(): Emotion[] {
   } catch {
     /* storage off: the default */
   }
-  return [...DEFAULT_LOADOUT];
+  // The playable page starts with the two fields that have shapes on 1 and 2.
+  return study ? [EMO.rage, EMO.grief, EMO.hope] : [...DEFAULT_LOADOUT];
 }
 let loadout = storedLoadout();
+/** Rage and Grief in their own shapes, or every area round. */
+let areaShapes = params.get('shapes') !== '0';
 let casterFields = study ? params.get('caster') === '1' : params.get('caster') !== '0';
 /** Which enemies stand in the arena (?enemies=beasts|unquiet|demons|sorcerers|hunters|mix). */
 let enemies: EnemySet = (ENEMY_SETS as readonly string[]).includes(params.get('enemies') ?? '') ? (params.get('enemies') as EnemySet) : study ? 'mix' : 'training';
@@ -89,9 +94,16 @@ let seq = 0;
 function send(type: string, data: unknown): void {
   host.send({ seq: ++seq, clientTick: host.tick, type, data } as MageCommand);
 }
+function showShapes(on: boolean): void {
+  areaShapes = on;
+  send('shapes', { on });
+  const b = document.getElementById('areas');
+  if (b) b.textContent = on ? 'Areas: crack and pool' : 'Areas: all circles';
+}
 function startRun(): void {
   send('loadout', { fields: loadout });
   send('casterFields', { on: casterFields });
+  send('shapes', { on: areaShapes });
   if (enemies !== 'training') send('spawn', { set: enemies });
 }
 startRun();
@@ -100,7 +112,8 @@ startRun();
 const dpr = Math.min(2, window.devicePixelRatio || 1);
 const grade = createGrade({ scale: Number(params.get('scale') ?? 1), samples: Number(params.get('msaa') ?? (dpr < 2 ? 4 : 0)) });
 const gradeOn = params.get('grade') !== '0';
-const marks = new Marks();
+const areas = new FieldShapes();
+const marks = new Marks(areas);
 const renderer = new GameRenderer({
   container,
   archetypes: MAGE_ARCHETYPES,
@@ -280,7 +293,7 @@ function setLook(id: LookId): void {
     kits ??= buildKits();
     shapes ??= new ArenaShapes(ARENA_ROOM, ARENA_SPOTS.grave);
     stone ??= stoneTexture();
-    const s = new LookShow(STYLES[id], shapes, kits, stone, ARENA_SPOTS.grave, params.has('lights') ? Number(params.get('lights')) : undefined);
+    const s = new LookShow(STYLES[id], shapes, kits, stone, ARENA_SPOTS.grave, areas, params.has('lights') ? Number(params.get('lights')) : undefined);
     shows.set(id, s);
     renderer.scene.add(s.root);
   }
@@ -327,6 +340,7 @@ const hud = new Hud(document.getElementById('hud')!, {
     casterFields = on;
     send('casterFields', { on });
   },
+  setShapes: showShapes,
   look,
   setLook: (id) => {
     setLook(id);
@@ -415,6 +429,8 @@ const stopDemo = (): void => {
   if (!demo.on) return;
   demo.on = false;
   document.body.classList.remove('demo');
+  // The demo brings its own fields; you get yours.
+  send('loadout', { fields: loadout });
   if (playButton) playButton.textContent = 'Watch the demo';
 };
 if (demo.on) document.body.classList.add('demo');
@@ -422,7 +438,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key !== 'Tab' && e.key !== 'Enter' && !(e.target as HTMLElement | null)?.closest?.('#looks')) stopDemo();
 });
 renderer.inputSurface.addEventListener('pointerdown', stopDemo);
-for (const b of document.querySelectorAll<HTMLElement>('#looks button')) b.addEventListener('click', () => {
+for (const b of document.querySelectorAll<HTMLElement>('#looks button[data-look]')) b.addEventListener('click', () => {
   setLook(b.dataset.look as LookId);
   b.blur();
 });
@@ -434,6 +450,11 @@ playButton?.addEventListener('click', () => {
     playButton.textContent = 'Play it yourself';
   }
   playButton.blur();
+});
+const areasButton = document.getElementById('areas');
+areasButton?.addEventListener('click', () => {
+  showShapes(!areaShapes);
+  areasButton.blur();
 });
 document.getElementById('turn')?.addEventListener('click', () => rig.rotateBy(Math.PI / 2));
 
@@ -535,7 +556,8 @@ function frame(now: number): void {
   marks.aim.x = input.aim.x;
   marks.aim.z = input.aim.z;
   marks.aim.drop = input.dropping >= 0 ? (loadout[input.dropping] ?? -1) : -1;
-  marks.update(view, dt, elapsed, { x: mageX, z: mageZ });
+  areas.begin();
+  marks.update(view, dt, elapsed, { x: mageX, z: mageZ }, areaShapes);
   if (show) {
     const aim = demo.on ? demo.aim : marks.aim;
     show.update(view, h, dt, elapsed, { mageX, mageZ, viewX, viewZ, camX: rig.target.x, camZ: rig.target.z, aim });

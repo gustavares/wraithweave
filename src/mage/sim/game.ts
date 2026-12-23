@@ -37,8 +37,10 @@ import {
   type EnemySet,
   type Family,
   type Finisher,
-  type MageArchetype
+  type MageArchetype,
+  FIELD
 } from './config.js';
+import { isShaped, placeField, shapeEdge, shapeOfField, type FieldShape } from './shapes.js';
 
 /* ================================================================= types */
 
@@ -54,6 +56,8 @@ export type MageCommand =
   | Command<'throw', { x: number; z: number }>
   | Command<'loadout', { fields: Emotion[] }>
   | Command<'casterFields', { on: boolean }>
+  /** Rage and Grief in their own shapes (the default), or every field a circle: to compare the two while playing. */
+  | Command<'shapes', { on: boolean }>
   | Command<'spawn', { set: EnemySet }>;
 
 /** 'foe' is an enemy of a family set: it moves, attacks and falls for good. */
@@ -155,6 +159,8 @@ export interface Field extends EntityBase {
   permanent: boolean;
   /** Taken once with Envy: it cannot be taken back. */
   stolen: boolean;
+  /** The ground it covers, when that is not a circle. */
+  shape?: FieldShape;
 }
 
 interface Shot extends EntityBase {
@@ -221,6 +227,7 @@ export interface MageHud {
   /** The last few casts, newest first, e.g. "Bolt: Grief, lands Hope". */
   log: string[];
   casterFields: boolean;
+  shapes: boolean;
   /** Times each combo was cast this session. */
   counts: Record<string, number>;
   /** Which enemies stand in the arena, who is left, and when a wiped-out set comes back. */
@@ -265,6 +272,8 @@ export interface MageState {
   casterField: number;
   casterCycle: number;
   casterFields: boolean;
+  /** Fields dropped from now on take their emotion's own shape. */
+  shapes: boolean;
   wardT: number;
   log: string[];
   counts: Record<string, number>;
@@ -371,6 +380,7 @@ export function createMageWorld(seed: number, loadout: readonly Emotion[] = DEFA
     casterField: MAGE.casterFieldEvery,
     casterCycle: 0,
     casterFields: true,
+    shapes: true,
     wardT: 0,
     log: [],
     counts: {},
@@ -383,14 +393,14 @@ export function createMageWorld(seed: number, loadout: readonly Emotion[] = DEFA
   world.store.yaw[world.store.slot(state.mage)] = Math.PI / 2;
   // The grave: a world object with a permanent neutral field (anyone's casts cross it).
   world.spawn('grave', s.grave.x, s.grave.z, { team: TEAM.neutral, radius: 0.5, flags: Flags.IMMOVABLE });
-  world.spawn<Field>('field', s.grave.x, s.grave.z, {
+  shapeField(world, world.spawn<Field>('field', s.grave.x, s.grave.z, {
     team: TEAM.neutral,
     state: MAGE.graveEmotion,
     radius: MAGE.graveRadius,
     hp: 1,
     maxHp: 1,
     cold: { kind: 'field', emo: MAGE.graveEmotion, owner: 0, life: Infinity, big: false, permanent: true, stolen: false }
-  });
+  }));
   spawnSet(world, set);
   publishHud(world);
   return world;
@@ -493,6 +503,41 @@ function teamOf(world: MageWorld, e: EntityBase): number {
   return world.store.team[e.slot]!;
 }
 
+/** Give a new field its emotion's shape, from what a snapshot of it says (so the client makes the same one). */
+function shapeField(world: MageWorld, f: Field): void {
+  const st = world.store;
+  const s = f.slot;
+  if (!world.state.shapes || !isShaped(f.emo)) return;
+  st.state[s] = st.state[s]! | FIELD.SHAPED;
+  if (f.permanent) st.state[s] = st.state[s]! | FIELD.LASTING;
+  f.shape = shapeOfField(st.state[s]!, st.radius[s]!, st.x[s]!, st.z[s]!, st.yaw[s]!, (x, z) => world.state.map.solidAtWorld(x, z));
+}
+
+/** Where a unit's field lands and which way it points. */
+function fieldSpot(world: MageWorld, u: Unit, emo: Emotion, tx: number, tz: number, range: number): { x: number; z: number; yaw: number } {
+  const st = world.store;
+  return placeField(emo, world.state.shapes, st.x[u.slot]!, st.z[u.slot]!, tx, tz, range, st.yaw[u.slot]!, (x, z) => world.state.map.solidAtWorld(x, z));
+}
+
+/** Seconds since a field dropped (a permanent one has always been there). */
+const fieldAge = (f: Field): number => (f.permanent ? Infinity : (f.big ? MAGE.bigFieldLife : MAGE.fieldLife) - f.life);
+
+/** Whether a point is within a field, or within `reach` of its edge. Every rule about being in a field asks this. */
+export function inField(world: MageWorld, f: Field, x: number, z: number, reach = 0): boolean {
+  const st = world.store;
+  if (f.shape) {
+    const age = fieldAge(f);
+    if (shapeEdge(f.shape, x, z, age) <= 0) return true;
+    if (reach <= 0) return false;
+    for (let k = 0; k < 12; k++) if (shapeEdge(f.shape, x + Math.cos(k * 0.5236) * reach, z + Math.sin(k * 0.5236) * reach, age) <= 0) return true;
+    return false;
+  }
+  const dx = st.x[f.slot]! - x;
+  const dz = st.z[f.slot]! - z;
+  const r = st.radius[f.slot]! + reach;
+  return dx * dx + dz * dz <= r * r;
+}
+
 /** Fields of this emotion's owner team or neutral, under a point (the topmost: the newest wins). */
 function fieldAt(world: MageWorld, x: number, z: number, team: number): Field | undefined {
   const st = world.store;
@@ -501,11 +546,8 @@ function fieldAt(world: MageWorld, x: number, z: number, team: number): Field | 
     if (st.arch[i] !== MA.field) continue;
     const t = st.team[i]!;
     if (t !== team && t !== TEAM.neutral) continue;
-    const dx = st.x[i]! - x;
-    const dz = st.z[i]! - z;
-    const r = st.radius[i]!;
-    if (dx * dx + dz * dz > r * r) continue;
     const f = st.cold[i] as Field;
+    if (!inField(world, f, x, z)) continue;
     if (!best || f.id > best.id) best = f;
   }
   return best;
@@ -526,6 +568,18 @@ function fieldsOnPath(world: MageWorld, x0: number, z0: number, x1: number, z1: 
     const t = st.team[i]!;
     const own = t === team || t === TEAM.neutral;
     if (own === foreign) continue;
+    const shape = (st.cold[i] as Field).shape;
+    if (shape) {
+      // Walk the segment in steps finer than any part of a shape.
+      const n = Math.max(1, Math.ceil(Math.sqrt(dx * dx + dz * dz) / 0.12));
+      const age = fieldAge(st.cold[i] as Field);
+      for (let k = 0; k <= n; k++)
+        if (shapeEdge(shape, x0 + (dx * k) / n, z0 + (dz * k) / n, age) <= 0) {
+          hits.push({ f: st.cold[i] as Field, t: k / n });
+          break;
+        }
+      continue;
+    }
     const cx = st.x[i]!;
     const cz = st.z[i]!;
     const r = st.radius[i]!;
@@ -937,15 +991,16 @@ function fall(world: MageWorld, u: Unit): void {
   world.emit({ kind: 'burst', x, z, color: u.family === 'unquiet' ? emoColor(u.emo) : 0xffffff, count: 30, speed: 5 });
   if (u.family === 'unquiet' && u.emo !== EMO.none) {
     // Its emotion stays where it fell: a neutral field anyone can weave.
-    world.spawn<Field>('field', x, z, {
+    shapeField(world, world.spawn<Field>('field', x, z, {
       team: TEAM.neutral,
       state: u.emo,
+      yaw: store.yaw[s]!,
       radius: MAGE.fieldRadius,
       hp: MAGE.unquiet.dropLife,
       maxHp: MAGE.unquiet.dropLife,
       flags: Flags.IMMOVABLE | Flags.NO_SEPARATE,
       cold: { kind: 'field', emo: u.emo, owner: 0, life: MAGE.unquiet.dropLife, big: false, permanent: false, stolen: false }
-    });
+    }));
     world.emit({ kind: 'text', x, z, text: `${label(u.emo)} left behind`, color: emoColor(u.emo) });
   } else if (u.family === 'heart') {
     for (const id of st.units) {
@@ -1087,15 +1142,17 @@ function castZone(world: MageWorld, u: Unit, tx: number, tz: number): void {
   const mul = takeEmpower(u);
   if (f) {
     // A zone on a field: a bigger, longer field of the same emotion, in your colour.
-    world.spawn<Field>('field', p.x, p.z, {
+    const at = fieldSpot(world, u, f.emo, tx, tz, MAGE.zoneRange);
+    shapeField(world, world.spawn<Field>('field', at.x, at.z, {
       team,
-      state: f.emo | 0x10,
+      state: f.emo | FIELD.BIG,
+      yaw: at.yaw,
       radius: MAGE.bigFieldRadius,
       hp: MAGE.bigFieldLife,
       maxHp: MAGE.bigFieldLife,
       flags: Flags.IMMOVABLE | Flags.NO_SEPARATE,
       cold: { kind: 'field', emo: f.emo, owner: u.id, life: MAGE.bigFieldLife, big: true, permanent: false, stolen: false }
-    });
+    }));
     world.emit({ kind: 'burst', x: p.x, z: p.z, color: emoColor(f.emo), count: 30, speed: 3 });
   } else {
     world.spawn<ZoneE>('zone', p.x, p.z, {
@@ -1414,16 +1471,18 @@ function dodge(world: MageWorld, u: Unit, dirX: number, dirZ: number): void {
 function dropField(world: MageWorld, u: Unit, emo: Emotion, tx: number, tz: number, list: number[], range: number = MAGE.fieldRange): void {
   const store = world.store;
   const team = teamOf(world, u);
-  const p = clampToRange(store.x[u.slot]!, store.z[u.slot]!, tx, tz, range, world.state.scratch);
+  const p = fieldSpot(world, u, emo, tx, tz, range);
   const f = world.spawn<Field>('field', p.x, p.z, {
     team,
     state: emo,
+    yaw: p.yaw,
     radius: MAGE.fieldRadius,
     hp: MAGE.fieldLife,
     maxHp: MAGE.fieldLife,
     flags: Flags.IMMOVABLE | Flags.NO_SEPARATE,
     cold: { kind: 'field', emo, owner: u.id, life: MAGE.fieldLife, big: false, permanent: false, stolen: false }
   });
+  shapeField(world, f);
   list.push(f.id);
   // Cap of three per player: the newest replaces the oldest (Gus, 2026-12-15).
   while (list.length > MAGE.fieldCap) {
@@ -1493,6 +1552,9 @@ function readCommands(world: MageWorld, mage: Unit): void {
         if (Array.isArray(want) && want.length === 3 && new Set(want).size === 3 && want.every((e) => FIELD_EMOTIONS.includes(e))) st.loadout = [...want];
         break;
       }
+      case 'shapes':
+        st.shapes = !!(cmd.data as { on: boolean }).on;
+        break;
       case 'casterFields':
         st.casterFields = !!(cmd.data as { on: boolean }).on;
         break;
@@ -1560,14 +1622,13 @@ function standing(world: MageWorld, dt: number): void {
     const f = store.cold[i] as Field;
     const fx = store.x[i]!;
     const fz = store.z[i]!;
-    const r = store.radius[i]!;
     for (const id of st.units) {
       const u = unit(world, id)!;
       if (u.downedT > 0) continue;
       const s = u.slot;
       const dx = store.x[s]! - fx;
       const dz = store.z[s]! - fz;
-      if (dx * dx + dz * dz > r * r) continue;
+      if (!inField(world, f, store.x[s]!, store.z[s]!)) continue;
       // The Unquiet feel every field of their emotion or its opposite, whoever owns it (world ones too).
       if (u.family === 'unquiet' && f.emo === u.emo) {
         heal(world, u, MAGE.unquiet.feedPerSec * dt, true);
@@ -1985,10 +2046,7 @@ function calmFactor(world: MageWorld, x: number, z: number, team: number): numbe
     if (t === team || t === TEAM.neutral) continue;
     if (a === MA.field) {
       if ((store.cold[i] as Field).emo !== EMO.calm) continue;
-      const r = store.radius[i]!;
-      const dx = x - store.x[i]!;
-      const dz = z - store.z[i]!;
-      if (dx * dx + dz * dz <= r * r) return MAGE.calmSpell;
+      if (inField(world, store.cold[i] as Field, x, z)) return MAGE.calmSpell;
     } else if (a === MA.wall) {
       const w = store.cold[i] as WallE;
       if (w.emo !== EMO.calm) continue;
@@ -2279,12 +2337,11 @@ function envyTakesFields(world: MageWorld): void {
     const e = store.cold[i] as Field;
     const team = store.team[i]!;
     if (e.emo !== EMO.envy || team === TEAM.neutral) continue;
-    const r = store.radius[i]!;
     for (let j = 0; j < store.count; j++) {
       if (j === i || store.arch[j] !== MA.field) continue;
       const tj = store.team[j]!;
       if (tj === team || tj === TEAM.neutral) continue;
-      if (Math.hypot(store.x[j]! - store.x[i]!, store.z[j]! - store.z[i]!) > r) continue;
+      if (!inField(world, e, store.x[j]!, store.z[j]!)) continue;
       takeField(world, store.cold[j] as Field, team, e.owner);
     }
   }
@@ -2302,7 +2359,7 @@ function huntersErase(world: MageWorld): void {
       if (store.arch[i] !== MA.field) continue;
       const f = store.cold[i] as Field;
       if (f.permanent || f.life <= 0) continue;
-      if (Math.hypot(store.x[i]! - hx, store.z[i]! - hz) > MAGE.hunter.eraseReach) continue;
+      if (f.shape ? !inField(world, f, hx, hz, MAGE.shapes.eraseEdge) : Math.hypot(store.x[i]! - hx, store.z[i]! - hz) > MAGE.hunter.eraseReach) continue;
       f.life = 0;
       world.emit({ kind: 'text', x: store.x[i]!, z: store.z[i]!, text: `${label(f.emo)} erased`, color: 0xe8e0c8 });
       world.emit({ kind: 'burst', x: store.x[i]!, z: store.z[i]!, color: 0xe8e0c8, count: 20, speed: 3 });
@@ -2364,11 +2421,8 @@ export function publishHud(world: MageWorld): void {
   const standingNow: string[] = [];
   for (let i = 0; i < store.count; i++) {
     if (store.arch[i] !== MA.field) continue;
-    const r = store.radius[i]!;
-    const dx = store.x[s]! - store.x[i]!;
-    const dz = store.z[s]! - store.z[i]!;
-    if (dx * dx + dz * dz > r * r) continue;
     const f = store.cold[i] as Field;
+    if (!inField(world, f, store.x[s]!, store.z[s]!)) continue;
     const t = store.team[i]!;
     const side = t === TEAM.neutral ? 'world' : t === store.team[s] ? 'yours' : 'enemy';
     standingNow.push(`${label(f.emo)} (${side})`);
@@ -2402,6 +2456,7 @@ export function publishHud(world: MageWorld): void {
     buffs,
     log: [...st.log],
     casterFields: st.casterFields,
+    shapes: st.shapes,
     counts: { ...st.counts },
     set: st.set,
     foes: foesHud(world),

@@ -10,6 +10,7 @@
  * ground so it shows behind bodies. White-hot is kept for the instant of a hit.
  */
 import * as THREE from 'three';
+import { crackReach, trace, type DrawnShape } from '../mage/client/shapes.js';
 import type { Style } from './styles.js';
 
 /** Emotions, index as EMO: main, hot and deep colours (sRGB). */
@@ -82,28 +83,36 @@ void main(){ int t=int(vD.x+.5); vec2 p=vP; float r=length(p),aa=max(fwidth(r),.
  if(o.a+o.r+o.g+o.b<.002) discard; gl_FragColor=o; }`;
 
 const FIELD_V = `
-attribute vec4 a0,a1,a2; varying vec2 vP; varying vec4 vC,vD; varying float vR;
-void main(){ vec2 q=position.xz*1.22; vP=q; vC=a1; vD=a2; vR=a0.w; gl_Position=projectionMatrix*viewMatrix*vec4(a0.x+q.x*a0.w,a0.y,a0.z+q.y*a0.w,1.); }`;
-// a1: emotion, team, life 0..1, fade · a2: seed, kind (0 field, 1 zone, 2 preview), age
+attribute vec4 a0,a1,a2,a3,a4; varying vec2 vP; varying vec4 vC,vD; varying float vR; varying vec4 vS; varying vec2 vU; varying float vReach;
+void main(){ vec2 q=position.xz*1.22; vC=a1; vD=a2; vR=a0.w; vS=a3; vReach=a4.w; if(a2.w>.5) q=(a4.xy+position.xz*a4.z-a0.xz)/a0.w; vP=q; vU=(a0.xz+q*a0.w-a3.xy)*a3.z; gl_Position=projectionMatrix*viewMatrix*vec4(a0.x+q.x*a0.w,a0.y,a0.z+q.y*a0.w,1.); }`;
+// a1: emotion, team, life 0..1, fade · a2: seed (a crack's: the way it runs, end to end), kind (0 field, 1 zone, 2 preview), age, 1 + the layer of its shape (0 a circle)
+// a3: the shape grid's corner, 1 over its side, how far it has got · a4: the square that holds it, a crack's reach (0 a pool)
 const FIELD_F = `
-uniform float time,toon,power; uniform vec3 M[7],H[7],D[7],T[4]; varying vec2 vP; varying vec4 vC,vD; varying float vR; ${NOISE} ${EDGE}
+uniform float time,toon,power; uniform vec3 M[7],H[7],D[7],T[4]; uniform highp sampler2DArray shapes; varying vec2 vP; varying vec4 vC,vD; varying float vR; varying vec4 vS; varying vec2 vU; varying float vReach; ${NOISE} ${EDGE}
 float vedge(vec2 p){ vec2 n=floor(p),f=fract(p),mr=vec2(0.); float md=8.; vec2 mg=vec2(0.); for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ vec2 g=vec2(i,j),r=g+h22(n+g)-f; float d=dot(r,r); if(d<md){ md=d; mr=r; mg=g; } } md=8.; for(int j=-2;j<=2;j++) for(int i=-2;i<=2;i++){ vec2 g=mg+vec2(i,j),r=g+h22(n+g)-f; if(dot(mr-r,mr-r)>1e-5) md=min(md,dot(.5*(mr+r),normalize(r-mr))); } return md; }
-void main(){ int e=int(vC.x+.5); float kind=vD.y,seed=vD.x*13.7,age=vD.z,t=time; vec2 p=vP; float grow=1.-pow(1.-clamp(age/.35,0.,1.),3.); p/=max(grow,.02); float r=length(p),a=atan(p.x,p.y),aa=max(fwidth(r),.004); if(r>1.24) discard;
+void main(){ int e=int(vC.x+.5); float kind=vD.y,seed=vD.x*13.7,age=vD.z,t=time; vec2 p=vP; bool shp=vD.w>.5,crack=shp&&vReach>0.; float along=0.,side=0.,off=0.,ra;
+ if(shp){ float l=vD.w-1.,h=1./64.; vec3 s=texture(shapes,vec3(vU,l)).rgb; ra=length(p); along=s.g; side=s.b;
+  if(crack) off=max(s.r,abs(s.g)-vS.w); else { vec2 g=vec2(texture(shapes,vec3(vU+vec2(h,0.),l)).r-texture(shapes,vec3(vU-vec2(h,0.),l)).r,texture(shapes,vec3(vU+vec2(0.,h),l)).r-texture(shapes,vec3(vU-vec2(0.,h),l)).r)*vS.z*32.; off=(s.r-vS.w)/clamp(length(g),.35,4.); }
+ } else { float grow=1.-pow(1.-clamp(age/.35,0.,1.),3.); p/=max(grow,.02); ra=length(p); }
+ // r is 1 at the edge whatever the shape; a runs round it.
+ float r=shp?max(1.+off/vR,0.):ra,a=crack?dot(p,vec2(sin(vD.x),cos(vD.x))):atan(p.x,p.y),aa=max(fwidth(r),.004); if(r>1.24) discard;
  float in_=smoothstep(aa,-aa,r-1.); vec2 w=p*vR; float pat=0.,dark=.28,hot=0.;
- if(e==1){ vec2 q=w*.95+seed; q+=(vec2(vn(q*1.7),vn(q*1.7+9.))-.5)*.7; float d=vedge(q); float beat=.55+.45*sin(t*3.2-r*4.+fb(q)*5.); pat=smoothstep(.075,.0,d)*beat+smoothstep(.34,0.,d)*.2; hot=smoothstep(.028,0.,d)*beat; dark=.72; }
+ if(e==1&&crack){ float n=fb(w*1.6+seed),mouth=smoothstep(vReach,vReach*.55,abs(along)); float gap=side-(.05+.2*n*mouth+.05*sin(t*2.6-abs(along)*1.6)); float d=vedge(w*1.5+seed+n*.6); float beat=.6+.4*sin(t*3.4-abs(along)*2.2+n*4.); float near=smoothstep(.95,.1,side);
+  hot=smoothstep(.07,-.05,gap)+smoothstep(.03,0.,d)*beat*near*.75; pat=smoothstep(.5,-.05,gap)*.75+smoothstep(.09,0.,d)*beat*(.3+.7*near)+smoothstep(.36,0.,d)*.14; dark=.8; }
+ else if(e==1){ vec2 q=w*.95+seed; q+=(vec2(vn(q*1.7),vn(q*1.7+9.))-.5)*.7; float d=vedge(q); float beat=.55+.45*sin(t*3.2-r*4.+fb(q)*5.); pat=smoothstep(.075,.0,d)*beat+smoothstep(.34,0.,d)*.2; hot=smoothstep(.028,0.,d)*beat; dark=.72; }
  else if(e==2){ vec2 q=rot(1.5/(r+.28)+t*.55)*w; float n=fb(q*1.15+seed),m=fb(q*2.4-seed); pat=smoothstep(.5,.72,n)*.5+smoothstep(.61,.7,m)*.4; hot=smoothstep(.72,.82,m)*.14; dark=.82-.2*r; }
- else if(e==3){ for(int l=0;l<3;l++){ float fl=float(l); vec2 q=w*(.95+.25*fl)+seed+fl*4.3,i=floor(q); float h=h12(i+fl*7.),ph=fract(t*(.55+.2*h)+h*7.); vec2 c=fract(q)-.5-(h22(i+fl)-.5)*.35; float d=length(c); pat+=smoothstep(.05,.0,abs(d-ph*.46))*(1.-ph)*.8; hot+=smoothstep(.03,.0,abs(d-ph*.46))*(1.-ph)*(1.-ph)*.5; } pat+=.12*fb(w*.8+vec2(t*.1,0.)+seed); dark=.7; }
+ else if(e==3){ for(int l=0;l<3;l++){ float fl=float(l); vec2 q=w*(.95+.25*fl)+seed+fl*4.3,i=floor(q); float h=h12(i+fl*7.),ph=fract(t*(.55+.2*h)+h*7.); vec2 c=fract(q)-.5-(h22(i+fl)-.5)*.35; float d=length(c); pat+=smoothstep(.05,.0,abs(d-ph*.46))*(1.-ph)*.8; hot+=smoothstep(.03,.0,abs(d-ph*.46))*(1.-ph)*(1.-ph)*.5; } pat+=.12*fb(w*.8+vec2(t*.1,0.)+seed); dark=.7; if(shp){ float n=fb(w*1.1+seed),s=sin(off*9.+t*1.5+n*5.); pat+=smoothstep(.55,1.,s)*.34*smoothstep(-1.5,-.1,off); hot+=smoothstep(.93,1.,s)*.25*smoothstep(-.9,-.1,off); } }
  else if(e==4){ float s=sin(a*7.+t*.35)*.5+.5,s2=sin(a*12.-t*.22+1.)*.5+.5; pat=(pow(s,5.)*.5+pow(s2,8.)*.35)*smoothstep(1.02,.12,r)+pow(max(1.-r,0.),2.)*.55; hot=pow(max(1.-r*1.7,0.),2.)*.6; dark=.3; }
  else if(e==5){ float l=log(r+.06),s=abs(fract(a/6.2831853*4.+l*1.15-t*.13)-.5),b=abs(fract(a/6.2831853*4.-l*2.6+t*.13)-.5); float wd=.16*(1.-r*.55); pat=smoothstep(wd,wd*.35,s)*.7+smoothstep(.05,.0,b)*smoothstep(.34,.16,s)*.7; hot=smoothstep(.03,0.,s)*.6; pat*=smoothstep(.04,.3,r); dark=.64; }
  else if(e==6){ float s=sin(r*11.-t*1.25+.5*sin(a*3.+t*.3)); pat=pow(max(s,0.),3.)*.42+.1; hot=pow(max(s,0.),18.)*.3; dark=.42; }
  else { float n=fb(w*.9+vec2(t*.22,-t*.13)+seed); pat=smoothstep(.42,.75,n)*.5; dark=.2; }
  if(kind>.5&&kind<1.5){ float rr=abs(r-.8); float tick=step(.62,fract((a+t*.4)/6.2831853*18.)); float g=smoothstep(.012+aa,.0,rr)+smoothstep(.045,.03,rr)*tick*.8+smoothstep(.012+aa,0.,abs(r-.32))*.7; vec2 q=rot(-t*.3)*p; float tri=max(abs(q.x)*.866+q.y*.5,-q.y); g+=smoothstep(.01+aa,0.,abs(tri-.4))*.7; q=rot(3.14159)*q; tri=max(abs(q.x)*.866+q.y*.5,-q.y); g+=smoothstep(.01+aa,0.,abs(tri-.4))*.7; pat+=g*.55; hot+=g*.22; dark+=.1; }
- vec3 m=M[e]; float band=smoothstep(.66,1.,r)*.3; float life=vC.z; float fade=vC.w;
+ vec3 m=M[e]; float band=smoothstep(.66,1.,r)*(crack?0.:.3); float life=vC.z; float fade=vC.w;
  vec3 c; float al;
  if(toon>.5){ float q=step(.34,pat); c=mix(D[e]*1.4+m*.16,m*.8,q); c=mix(c,H[e]*1.05,step(.42,hot)); al=mix(.58,.92,q); c+=m*band*.8; c*=in_*al; al*=in_; }
- else { c=(m*(.05+pat*1.15+band)+H[e]*hot*1.4)*power*in_; al=clamp(dark,0.,.86)*in_*(.85+.15*r); }
- float wd=clamp(.075/vR,.016,.05)*(toon>.5?1.5:1.),n=vC.y>.5&&vC.y<1.5?floor(vR*13.):floor(vR*9.);
- float ed=teamEdge(r,a+3.14159,wd,vC.y,n,aa); float arc=step(a/6.2831853+.5,life); ed*=mix(.3,1.,arc); if(kind>1.5){ ed*=.6; c*=.5; al*=.4; }
+ else { c=(m*(.05+pat*1.15+band)+H[e]*hot*1.4)*power*in_; al=clamp(dark,0.,.86)*in_*(.85+.15*r); if(crack) c*=mix(.12,1.,smoothstep(.98,.86,r)); }
+ float wd=clamp(.075/vR,.016,.05)*(toon>.5?1.5:1.),n=vC.y>.5&&vC.y<1.5?floor(vR*(crack?10.:13.)):floor(vR*9.);
+ float ed=teamEdge(r,a+3.14159,wd,vC.y,n,aa); float arc=crack?step(abs(along)/vReach,life):step(a/6.2831853+.5,life); ed*=mix(.3,1.,arc); if(kind>1.5){ ed*=.6; c*=.5; al*=.4; }
  vec3 tc=T[int(vC.y+.5)]; if(toon>.5){ float ink=smoothstep(wd*1.3+aa,wd*1.3-aa,abs(r-1.)); c=mix(c,vec3(.01,.004,.02),ink*.9); al=max(al,ink*.9); }
  c=mix(c,tc*(toon>.5?1.:.92),min(ed,1.)); al=mix(al,.9,min(ed,1.)); gl_FragColor=vec4(c,al)*fade*smoothstep(0.,.12,age); }`;
 const RIM_V = `
@@ -112,6 +121,14 @@ void main(){ float g=1.-pow(1.-clamp(a2.z/.35,0.,1.),3.); vL=position; vC=a1; vR
 const RIM_F = `
 uniform float time,toon,power; uniform vec3 M[7],T[4]; varying vec3 vL; varying vec4 vC; varying float vR,vG; ${NOISE}
 void main(){ float a=atan(vL.x,vL.z); float h=vL.y; int e=int(vC.x+.5); vec2 q=vec2(a*vR*1.6,h*1.2-time*(e==3||e==2?-.5:.6)); float n=vn(q*2.)*.6+vn(q*4.3)*.4; float g=(1.-h)*(1.-h); float k=g*(.35+.9*n); if(toon>.5) k=step(.42,k)*.45; vec3 c=mix(T[int(vC.y+.5)],M[e],.8)*k*.34*power; gl_FragColor=vec4(c*vC.w*vG,0.); }`;
+
+/** The same low wall of light round a shape: one upright piece for every bit of its outline. */
+const HEM_V = `
+attribute vec4 a0,a1; varying vec3 vL; varying vec4 vC;
+void main(){ vec2 q=mix(a0.xy,a0.zw,position.x+.5); vL=vec3(q,position.y+.5).xzy; vC=a1; gl_Position=projectionMatrix*viewMatrix*vec4(q.x,.02+vL.y*.62,q.y,1.); }`;
+const HEM_F = `
+uniform float time,toon,power; uniform vec3 M[7],T[4]; varying vec3 vL; varying vec4 vC; ${NOISE}
+void main(){ float h=vL.y; int e=int(vC.x+.5); vec2 q=vec2((vL.x-vL.z)*1.6,h*1.2-time*(e==3?-.5:.6)); float n=vn(q*2.)*.6+vn(q*4.3)*.4; float k=(1.-h)*(1.-h)*(.35+.9*n); if(toon>.5) k=step(.42,k)*.45; vec3 c=mix(T[int(vC.y+.5)],M[e],.8)*k*.34*power; gl_FragColor=vec4(c*vC.w,0.); }`;
 
 const CRYSTAL_V = `
 attribute vec4 iCol; varying vec3 vN,vW; varying vec4 vC; varying float vY;
@@ -177,6 +194,7 @@ export class Fx {
   private readonly decals: Batch;
   private readonly fields: Batch;
   private readonly rims: Batch;
+  private readonly hems: Batch;
   readonly crystals: THREE.InstancedMesh;
   private readonly crystalCol: THREE.InstancedBufferAttribute;
   private crystalN = 0;
@@ -187,13 +205,14 @@ export class Fx {
   private readonly lights: THREE.PointLight[] = [];
   private readonly wants: { x: number; y: number; z: number; c: THREE.Color; p: number; r: number; w: number }[] = [];
   private wantN = 0;
-  private readonly u = { time: { value: 0 }, toon: { value: 0 }, power: { value: 1 }, M: { value: EMO_MAIN }, H: { value: EMO_HOT }, D: { value: EMO_DEEP }, T: { value: TEAM_C } };
+  private readonly u = { time: { value: 0 }, toon: { value: 0 }, power: { value: 1 }, M: { value: EMO_MAIN }, H: { value: EMO_HOT }, D: { value: EMO_DEEP }, T: { value: TEAM_C }, shapes: { value: null as THREE.Texture | null } };
   readonly rnd = mulberry(9);
   /** Where the camera looks: lights far from it are dropped first. */
   fx = 0;
   fz = 0;
 
-  constructor(readonly style: Style, lights = 10) {
+  constructor(readonly style: Style, lights = 10, shapes: THREE.Texture | null = null) {
+    this.u.shapes.value = shapes;
     this.u.toon.value = style.toon ? 1 : 0;
     this.u.power.value = style.spell;
     if (style.toon) {
@@ -210,11 +229,12 @@ export class Fx {
     const sprite = mat(SPRITE_V, SPRITE_F, { side: THREE.DoubleSide });
     this.back = new Batch(quad, sprite, 900, [4, 4, 4, 2], 8);
     this.front = new Batch(quad, sprite, 2600, [4, 4, 4, 2], 10);
-    this.fields = new Batch(ground, mat(FIELD_V, FIELD_F), 48, [4, 4, 4], 1);
+    this.fields = new Batch(ground, mat(FIELD_V, FIELD_F), 48, [4, 4, 4, 4, 4], 1);
     this.decals = new Batch(ground, mat(DECAL_V, DECAL_F, { side: THREE.DoubleSide }), 220, [4, 4, 4], 3);
     const tube = new THREE.CylinderGeometry(1, 1, 1, 72, 1, true);
     tube.translate(0, 0.5, 0);
     this.rims = new Batch(tube, mat(RIM_V, RIM_F, { side: THREE.DoubleSide }), 48, [4, 4, 4], 6);
+    this.hems = new Batch(new THREE.PlaneGeometry(1, 1), mat(HEM_V, HEM_F, { side: THREE.DoubleSide }), 3000, [4, 4], 6);
     const g = new THREE.CylinderGeometry(0.34, 0.5, 0.62, 6, 1);
     g.translate(0, 0.31, 0);
     const tip = new THREE.ConeGeometry(0.34, 0.38, 6, 1);
@@ -225,7 +245,7 @@ export class Fx {
     this.crystals = new THREE.InstancedMesh(cg, new THREE.ShaderMaterial({ vertexShader: CRYSTAL_V, fragmentShader: CRYSTAL_F, uniforms: this.u, toneMapped: false }), 260);
     this.crystals.frustumCulled = false;
     this.crystals.castShadow = true;
-    this.root.add(this.back.mesh, this.front.mesh, this.fields.mesh, this.decals.mesh, this.rims.mesh, this.crystals);
+    this.root.add(this.back.mesh, this.front.mesh, this.fields.mesh, this.decals.mesh, this.rims.mesh, this.hems.mesh, this.crystals);
     for (let i = 0; i < lights; i++) {
       const l = new THREE.PointLight(0xffffff, 0, 6, 1.6);
       this.lights.push(l);
@@ -257,16 +277,31 @@ export class Fx {
     b.data[1]!.set([c.r * p, c.g * p, c.b * p, a], i * 4);
     b.data[2]!.set([k, yaw, u, w], i * 4);
   }
-  /** kind 0 a field, 1 a zone, 2 where one would land. */
-  field(x: number, z: number, r: number, emo: number, team: number, life: number, fade: number, seed: number, kind: number, age: number): void {
+  /** kind 0 a field, 1 a zone, 2 where one would land. With a shape `d`, that far of it (`cut`) in place of the circle. */
+  field(x: number, z: number, r: number, emo: number, team: number, life: number, fade: number, seed: number, kind: number, age: number, d?: DrawnShape, cut = 0): void {
     const b = this.fields;
     if (b.n >= b.max) return;
     const i = b.n++;
     const y = 0.022 + (i % 8) * 0.0015;
     b.data[0]!.set([x, y, z, r], i * 4);
     b.data[1]!.set([emo, team, life, fade], i * 4);
-    b.data[2]!.set([seed, kind, age, 0], i * 4);
+    b.data[2]!.set([seed, kind, age, d ? d.layer + 1 : 0], i * 4);
+    if (d) {
+      const s = d.shape, p = s.path, e = p[p.length - 1]!;
+      if (s.kind === 'crack') b.data[2]![i * 4] = Math.atan2(e.x - p[0]!.x, e.z - p[0]!.z);
+      b.data[3]!.set([s.x0, s.z0, 1 / (s.n * s.cell), cut], i * 4);
+      b.data[4]!.set([d.bx, d.bz, d.half, s.kind === 'crack' ? crackReach(s) : 0], i * 4);
+    }
     if (kind > 1.5) return;
+    if (d) {
+      const t = trace(d, cut), h = this.hems;
+      for (let k = 0; k < t.lineN && h.n < h.max; k += 4) {
+        const j = h.n++;
+        h.data[0]!.set(t.lines.subarray(k, k + 4), j * 4);
+        h.data[1]!.set([emo, team, life, fade], j * 4);
+      }
+      return;
+    }
     const q = this.rims, j = q.n++;
     q.data[0]!.set([x, y, z, r], j * 4);
     q.data[1]!.set([emo, team, life, fade], j * 4);
@@ -350,7 +385,7 @@ export class Fx {
   }
 
   end(): void {
-    this.back.flush(); this.front.flush(); this.decals.flush(); this.fields.flush(); this.rims.flush();
+    this.back.flush(); this.front.flush(); this.decals.flush(); this.fields.flush(); this.rims.flush(); this.hems.flush();
     this.crystals.count = this.crystalN;
     this.crystals.visible = this.crystalN > 0;
     this.crystals.instanceMatrix.needsUpdate = true;

@@ -9,7 +9,7 @@ import type { MageHud } from '../mage/sim/game.js';
 const LOOP = 1080;
 /** Where it walks to over a loop: tick, x, z. */
 const PATH: readonly [number, number, number][] = [[0, 9, 8.4], [200, 11, 7], [420, 13.5, 8.6], [640, 12, 10.6], [860, 9.5, 9.6], [1080, 9, 8.4]];
-const FIELDS: readonly (readonly [number, number, number])[] = [[1, 4, 6], [5, 2, 3], [4, 1, 6]];
+const FIELDS: readonly (readonly [number, number, number])[] = [[1, 3, 4], [5, 2, 3], [4, 1, 6]];
 
 export class Demo {
   readonly aim = { on: true, x: 14, z: 8, drop: -1 };

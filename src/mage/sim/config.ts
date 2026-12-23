@@ -93,6 +93,16 @@ export const ENEMY_SET_LABEL: Record<EnemySet, string> = {
 export const FINISHERS = ['bolt', 'orb', 'wall', 'zone', 'arm', 'dodge', 'staff'] as const;
 export type Finisher = (typeof FINISHERS)[number];
 
+/** `state` byte bits of fields, over the emotion in the low nibble. */
+export const FIELD = {
+  /** A zone cast on a field: bigger and longer. */
+  BIG: 0x10,
+  /** Has its emotion's own shape (shapes.ts); without it, a circle. */
+  SHAPED: 0x20,
+  /** Always there (a world object's). */
+  LASTING: 0x40
+} as const;
+
 /** `state` byte bits of units (mage, ally, dummies): what the client shows on them. */
 export const UNIT = {
   /** Dashing (dodge): invulnerable. */
@@ -161,6 +171,30 @@ export const MAGE = {
   /** Gamepad: a tap drops this far out along the aim; holding slides it out to fieldRange. */
   padTapRange: 4,
   fieldDropCooldown: 0.35,
+  /**
+   * Fields that are not circles (Gus, 2026-12-23): Rage a long crack, Grief a
+   * spreading pool, each covering about the ground its circle would. Sizes are
+   * for a normal field; a bigger one scales up. See shapes.ts.
+   */
+  shapes: {
+    /** Cells a side and metres a cell of the grid a shape is kept in. */
+    grid: 64,
+    cell: 0.2,
+    /** How near a hunter must come to a shape's edge to erase it (a circle's 3 m from its centre is 1 m from its edge). */
+    eraseEdge: 1,
+    /**
+     * The crack: metres long and half its width; it runs its length in `grow`
+     * seconds from `start` of it, `back` of it behind the aim. Made of legs of `step` metres that lean up to
+     * `wander` radians off the aim, keeping `clear` metres off a wall ahead.
+     */
+    crack: { length: 8.4, half: 0.85, back: 0.35, start: 0.12, grow: 0.35, step: 0.6, wander: 0.5, clear: 0.3, jag: 0.5 },
+    /**
+     * The pool: poured at `start` of its circle's area, it spreads for `grow`
+     * seconds to `full` times that area (about its circle's over a field's
+     * life), leaning the way it was aimed. `rough` and `wobble`: the ground.
+     */
+    pool: { start: 0.3, full: 1.5, grow: 6, lean: 0.9, rough: 0.7, wobble: 2.2 }
+  },
   /** The grave's neutral field (a world object: a permanent source; Grief is my pick for a grave). */
   graveRadius: 1.8,
   graveEmotion: 3 as 3,
@@ -342,4 +376,4 @@ export const MAGE = {
 
 /** Hash of MAGE: two sessions with the same hash were played on the same numbers. */
 export const MAGE_HASH = configHash(MAGE);
-export const MAGE_VERSION = '0.2.0';
+export const MAGE_VERSION = '0.3.0';
