@@ -172,7 +172,7 @@ export class Hud {
       ['Space', 'dodge'],
       ['F', 'staff hit (or swing the Arm weapon)'],
       ['G', 'throw the weapon (aim at the ally to hand it)'],
-      ['1 / 2 / 3', 'hold to see its outline, let go to drop it (6 m at most)'],
+      ['1 / 2 / 3', 'tap: a random splash at the cursor (6 m at most). Hold and drag: pull it into a strip'],
       ['Z / C', 'turn the camera'],
       ['wheel, = / −', 'zoom'],
       ['Backspace', 'restart']
@@ -186,7 +186,7 @@ export class Hud {
       ['X', 'staff hit (or swing the Arm weapon)'],
       ['Y', 'Arm'],
       ['B', 'throw the weapon (aim at the ally to hand it)'],
-      ['D-pad ◀ ▲ ▶', 'fields: tap 4 m, hold slides to 6 m, release drops'],
+      ['D-pad ◀ ▲ ▶', 'fields: tap for a splash. Hold and push the right stick: pull it into a strip'],
       ['right stick click', 'turn the camera'],
       ['Back', 'restart'],
       ['Start', 'this card']

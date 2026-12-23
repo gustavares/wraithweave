@@ -3,7 +3,7 @@
  * game's own drawing reads, and draws them with the rebuilt arena, the
  * sculpted figures and the effects of fx.ts. It decides nothing about the game.
  */
-import { FieldShapes, groundRadius, shapeCut, spotIn, viewAge } from '../mage/client/shapes.js';
+import { FieldShapes, groundRadius, shapeCut, spotIn, viewAge, type DropAim } from '../mage/client/shapes.js';
 import * as THREE from 'three';
 import type { RenderView } from 'gravemind/core';
 import { EMOTION_COLOR, MA, MAGE, TEAM, UNIT, UNIT_ARCHES } from '../mage/sim/config.js';
@@ -19,7 +19,7 @@ export const buildKits = (): Kits => ({ mage: mageKit(), ally: mageKit(0x3c6a58,
 
 interface Seen { x: number; z: number; walk: number; swing: number; cast: number; flash: number; hitAt: number; yaw: number; frame: number }
 interface Shot { x: number; z: number; arch: number; emo: number; team: number; dx: number; dz: number; frame: number; trail: number }
-export interface Aim { on: boolean; x: number; z: number; drop: number }
+export interface Aim { on: boolean; x: number; z: number; drop: number; at?: DropAim }
 
 const BLACK = new THREE.Color(0), WHITE = new THREE.Color(1, 1, 1), C = new THREE.Color(), SMOKE = new THREE.Color(0x4a4a52), EMBER = new THREE.Color(0xff6a24), GOLD = new THREE.Color(0xffd070), LAMP = new THREE.Color(0xffb45a), HP: THREE.Color[] = [0x58c6ff, 0xe8463a, 0xd8cfbf, 0xe0c98a].map((h) => new THREE.Color(h));
 const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), P = new THREE.Vector3(), S = new THREE.Vector3();
@@ -35,7 +35,7 @@ export class LookShow {
   private readonly sun: THREE.DirectionalLight;
   private readonly seen = new Map<number, Seen>();
   private readonly shots = new Map<number, Shot>();
-  private readonly ground = new Map<number, { emo: number; x: number; z: number; r: number; age: number; frame: number }>();
+  private readonly ground = new Map<number, { emo: number; x: number; z: number; r: number; age: number; frame: number; spots: [number, number][] }>();
   private readonly nameStone: THREE.InstancedMesh | null;
   private n = 0;
   private last: { view: RenderView | null } = { view: null };
@@ -211,7 +211,7 @@ export class LookShow {
       f.decal(DC.reticle, o.aim.x, 0.075, o.aim.z, 0.42, WHITE, toon ? 1 : 0.9, 0.5);
       if (o.aim.drop >= 0) {
         f.decal(DC.range, o.mageX, 0.05, o.mageZ, MAGE.fieldRange, WHITE, 0.25, 0);
-        const at = this.areas.aim(o.mageX, o.mageZ, o.aim.x, o.aim.z, 0, hud?.outline ?? 0, hud?.shapes ?? true);
+        const at = this.areas.aim(o.mageX, o.mageZ, o.aim.at?.x ?? o.aim.x, o.aim.at?.z ?? o.aim.z, 0, hud?.outline ?? 0, hud?.shapes ?? true, o.aim.at?.px, o.aim.at?.pz);
         f.field(at.x, at.z, MAGE.fieldRadius, o.aim.drop, TEAM.players, 1, 0.7, 1, 2, 1, at.d, at.d ? shapeCut(at.d.shape, 1e3) : 0);
       }
     }
@@ -359,7 +359,7 @@ export class LookShow {
     const d = this.areas.get(v, i), age = viewAge(v, i);
     let g = this.ground.get(id);
     if (!g) {
-      this.ground.set(id, (g = { emo, x, z, r: R, age: grave ? 9 : 0, frame: 0 }));
+      this.ground.set(id, (g = { emo, x, z, r: R, age: grave ? 9 : 0, frame: 0, spots: [] }));
       if (!grave) { f.mark(DC.shock, x, z, d ? R * 0.6 : R * 1.05, EMO_MAIN[emo]!, 2.4, 0.2, 0.45); f.flash(x, 0.8, z, EMO_MAIN[emo]!, 16, R + 3.5, 0.4); this.motes(emo, x, 0.2, z, 14, R * (d ? 0.5 : 0.9)); }
     }
     g.age += dt; g.frame = this.n;
@@ -373,16 +373,16 @@ export class LookShow {
       for (let k = few(15); k > 0; k--) { const [px, pz] = at(); this.motes(1, px, 0.08, pz, 1, 0.05); }
       for (let k = few(9); k > 0; k--) { const [px, pz] = at(); f.bit({ k: SP.flame, x: px, y: 0.24, z: pz, vy: 0.25, c: EMO_MAIN[1]!, p: 1.7, s0: 0.12 + r() * 0.08, s1: 0.34 + r() * 0.16, life: 0.45 + r() * 0.3 }); }
     } else if (emo === 2) {
-      for (let k = few(11); k > 0; k--) { const q = r() * 6.283, [px, pz] = d ? at() : [x + Math.cos(q) * R * 0.95, z + Math.sin(q) * R * 0.95]; f.bit({ k: SP.smoke, x: px, y: 0.12, z: pz, vy: 0.22 + r() * 0.35, c: C.copy(EMO_DEEP[2]!).lerp(EMO_MAIN[2]!, 0.16).clone(), p: 1.1, a: 0.42, s0: 0.25, s1: 0.6, life: 1.7, rot: r() * 6, tx: x, tz: z, spin: 1.5, pull: 0.75, back: true }); }
+      for (let k = few(11); k > 0; k--) { const q = r() * 6.283, [px, pz] = d ? at() : [x + Math.cos(q) * R * 0.95, z + Math.sin(q) * R * 0.95]; f.bit({ k: SP.smoke, x: px, y: 0.12, z: pz, vy: 0.22 + r() * 0.35, c: C.copy(EMO_DEEP[2]!).lerp(EMO_MAIN[2]!, 0.16).clone(), p: 1.1, a: 0.42, s0: 0.25, s1: 0.6, life: 1.7, rot: r() * 6, tx: x, tz: z, spin: d?.shape.kind === 'strip' ? 0 : 1.5, pull: d?.shape.kind === 'strip' ? 0 : 0.75, back: true }); }
     } else if (emo === 3) for (let k = few(34); k > 0; k--) { const [px, pz] = at(); this.motes(3, px, 0.1, pz, 1, 0.05); }
     else if (emo === 4) {
       for (let k = few(9); k > 0; k--) { const [px, pz] = at(); this.motes(4, px, 0.12, pz, 1, 0.05); }
       // Shafts of light standing in it.
-      for (let k = 0; k < 5; k++) { const q = k * 1.257 + g.age * 0.12, d = R * (0.35 + 0.4 * hash(k + id)); f.sprite(SP.drop, x + Math.cos(q) * d, 0.02, z + Math.sin(q) * d, 0.3, GOLD, (0.13 + 0.05 * Math.sin(g.age * 1.6 + k * 2)) * fade, 0, 0, 0, 0, 2.1 + hash(k) * 0.7, 0); }
+      for (let k = 0; k < 5; k++) { const q = k * 1.257 + g.age * 0.12, w = R * (0.35 + 0.4 * hash(k + id)), [sx, sz] = d ? (g.spots[k] ??= spotIn(d, 1e3, r)) : [x + Math.cos(q) * w, z + Math.sin(q) * w]; f.sprite(SP.drop, sx, 0.02, sz, 0.3, GOLD, (0.13 + 0.05 * Math.sin(g.age * 1.6 + k * 2)) * fade, 0, 0, 0, 0, 2.1 + hash(k) * 0.7, 0); }
     } else if (emo === 5) for (let k = few(9); k > 0; k--) { const [px, pz] = at(); this.motes(5, px, 0.1, pz, 1, 0.05); }
     else if (emo === 6) for (let k = few(4); k > 0; k--) { const [px, pz] = at(); this.motes(6, px, 0.15, pz, 1, 0.05); }
     else for (let k = few(12); k > 0; k--) { const [px, pz] = at(); this.motes(0, px, 0.1, pz, 1, 0.05); }
-    if (d?.shape.kind === 'crack') {
+    if (d?.shape.kind === 'strip') {
       // A long thing lit from two places along it.
       const p = d.shape.path, n1 = Math.floor(p.length * 0.25), n2 = Math.floor(p.length * 0.72);
       for (const q of [p[n1]!, p[n2]!]) f.light(q.x, 0.9, q.z, EMO_MAIN[emo]!, 2.2 * fade, R + 2.6, 1.1);

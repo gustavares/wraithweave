@@ -40,7 +40,7 @@ import {
   type MageArchetype,
   FIELD
 } from './config.js';
-import { OUTLINES, outlineYaw, placeField, shapeEdge, shapeOfField, type FieldShape } from './shapes.js';
+import { OUTLINES, middleOf, outlineYaw, placeField, readYaw, shapeEdge, shapeOfField, type FieldShape } from './shapes.js';
 
 /* ================================================================= types */
 
@@ -50,7 +50,7 @@ export type MageCommand =
   | Command<'move', { x: number; z: number }>
   | Command<'aim', { x: number; z: number }>
   | Command<'cast', { shape: CastShape; x: number; z: number }>
-  | Command<'drop', { slot: number; x: number; z: number }>
+  | Command<'drop', { slot: number; x: number; z: number; px?: number; pz?: number }>
   | Command<'dodge', { x: number; z: number }>
   | Command<'staff', Record<string, never>>
   | Command<'throw', { x: number; z: number }>
@@ -512,19 +512,19 @@ function teamOf(world: MageWorld, e: EntityBase): number {
 }
 
 /** Give a new field or zone its uneven ground, from what a snapshot of it says (so the client makes the same). */
-function shapeField(world: MageWorld, f: Field | ZoneE, outline = world.rng.int(OUTLINES)): void {
+function shapeField(world: MageWorld, f: Field | ZoneE, outline = world.rng.int(OUTLINES), long = 0): void {
   const st = world.store;
   const s = f.slot;
   if (!world.state.shapes) return;
   st.state[s] = st.state[s]! | FIELD.SHAPED | (f.kind === 'field' && f.permanent ? FIELD.LASTING : 0);
-  st.yaw[s] = outlineYaw(st.yaw[s]!, outline);
+  st.yaw[s] = outlineYaw(st.yaw[s]!, outline, long);
   f.shape = shapeOfField(st.state[s]!, st.radius[s]!, st.x[s]!, st.z[s]!, st.yaw[s]!, (x, z) => world.state.map.solidAtWorld(x, z));
 }
 
 /** Where a unit's field lands and which way it points. */
-function fieldSpot(world: MageWorld, u: Unit, tx: number, tz: number, range: number): { x: number; z: number; yaw: number } {
+function fieldSpot(world: MageWorld, u: Unit, tx: number, tz: number, range: number, px = 0, pz = 0): { x: number; z: number; yaw: number; long: number } {
   const st = world.store;
-  return placeField(world.state.shapes, st.x[u.slot]!, st.z[u.slot]!, tx, tz, range, st.yaw[u.slot]!, (x, z) => world.state.map.solidAtWorld(x, z));
+  return placeField(world.state.shapes, st.x[u.slot]!, st.z[u.slot]!, tx, tz, range, st.yaw[u.slot]!, (x, z) => world.state.map.solidAtWorld(x, z), px, pz);
 }
 
 /** Seconds since a field dropped (a permanent one has always been there). */
@@ -1156,8 +1156,10 @@ function castZone(world: MageWorld, u: Unit, tx: number, tz: number): void {
   const mul = takeEmpower(u);
   if (f) {
     // A zone on a field: a bigger, longer field of the same emotion, in your colour.
-    const at = fieldSpot(world, u, tx, tz, MAGE.zoneRange);
-    shapeField(world, world.spawn<Field>('field', at.x, at.z, {
+    // A strip grows where it lies, longer and wider; anything else where you aimed.
+    const strip = f.shape?.kind === 'strip' ? readYaw(store.yaw[f.slot]!).long : 0;
+    const at = strip ? { x: store.x[f.slot]!, z: store.z[f.slot]!, yaw: store.yaw[f.slot]! } : fieldSpot(world, u, tx, tz, MAGE.zoneRange);
+    const big = world.spawn<Field>('field', at.x, at.z, {
       team,
       state: f.emo | FIELD.BIG,
       yaw: at.yaw,
@@ -1166,7 +1168,8 @@ function castZone(world: MageWorld, u: Unit, tx: number, tz: number): void {
       maxHp: MAGE.bigFieldLife,
       flags: Flags.IMMOVABLE | Flags.NO_SEPARATE,
       cold: { kind: 'field', emo: f.emo, owner: u.id, life: MAGE.bigFieldLife, big: true, permanent: false, stolen: false }
-    }));
+    });
+    shapeField(world, big, undefined, strip * 1.3);
     world.emit({ kind: 'burst', x: p.x, z: p.z, color: emoColor(f.emo), count: 30, speed: 3 });
   } else {
     const at = fieldSpot(world, u, tx, tz, MAGE.zoneRange);
@@ -1484,10 +1487,10 @@ function dodge(world: MageWorld, u: Unit, dirX: number, dirZ: number): void {
   logCast(world, team, 'dodge', emo);
 }
 
-function dropField(world: MageWorld, u: Unit, emo: Emotion, tx: number, tz: number, list: number[], range: number = MAGE.fieldRange): void {
+function dropField(world: MageWorld, u: Unit, emo: Emotion, tx: number, tz: number, list: number[], range: number = MAGE.fieldRange, px = 0, pz = 0): void {
   const store = world.store;
   const team = teamOf(world, u);
-  const p = fieldSpot(world, u, tx, tz, range);
+  const p = fieldSpot(world, u, tx, tz, range, px, pz);
   const f = world.spawn<Field>('field', p.x, p.z, {
     team,
     state: emo,
@@ -1500,7 +1503,7 @@ function dropField(world: MageWorld, u: Unit, emo: Emotion, tx: number, tz: numb
   });
   if (u.role === 'mage') {
     // The mage sees the outline before dropping it, so the next one is drawn ahead.
-    shapeField(world, f, world.state.outline);
+    shapeField(world, f, world.state.outline, p.long);
     world.state.outline = world.rng.int(OUTLINES);
   } else shapeField(world, f);
   list.push(f.id);
@@ -1609,7 +1612,7 @@ function readCommands(world: MageWorld, mage: Unit): void {
         const slot = d.slot ?? -1;
         const emo = st.loadout[slot];
         if (emo === undefined || !Number.isFinite(d.x) || !Number.isFinite(d.z)) break;
-        dropField(world, mage, emo, d.x!, d.z!, st.ownFields);
+        dropField(world, mage, emo, d.x!, d.z!, st.ownFields, MAGE.fieldRange, Number.isFinite(d.px) ? d.px : 0, Number.isFinite(d.pz) ? d.pz : 0);
         st.dropCd = MAGE.fieldDropCooldown;
         break;
       }
@@ -1654,8 +1657,6 @@ function standing(world: MageWorld, dt: number): void {
       const u = unit(world, id)!;
       if (u.downedT > 0) continue;
       const s = u.slot;
-      const dx = store.x[s]! - fx;
-      const dz = store.z[s]! - fz;
       if (!inField(world, f, store.x[s]!, store.z[s]!)) continue;
       // The Unquiet feel every field of their emotion or its opposite, whoever owns it (world ones too).
       if (u.family === 'unquiet' && f.emo === u.emo) {
@@ -1682,11 +1683,15 @@ function standing(world: MageWorld, dt: number): void {
         case EMO.fear:
           if (ally) u.knockMul = MAGE.fearKnockAlly;
           else {
+            // Out the nearest side, not along a strip's length.
+            const mid = f.shape ? middleOf(f.shape, store.x[s]!, store.z[s]!) : { x: fx, z: fz };
+            const dx = store.x[s]! - mid.x;
+            const dz = store.z[s]! - mid.z;
             const d = Math.hypot(dx, dz) || 1;
             const push = MAGE.fearPush * dt * (u.role === 'caster' ? 0.5 : 1);
             store.x[s] = store.x[s]! + (dx / d) * push;
             store.z[s] = store.z[s]! + (dz / d) * push;
-            if (u.family === 'beast' && u.fleeT <= 0) scare(world, u, fx, fz, MAGE.fearFlee);
+            if (u.family === 'beast' && u.fleeT <= 0) scare(world, u, mid.x, mid.z, MAGE.fearFlee);
           }
           break;
         case EMO.grief:

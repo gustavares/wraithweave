@@ -168,7 +168,7 @@ export const MAGE = {
   fieldCap: 3,
   /** Fields drop where you aim (Gus, 2026-12-17), up to this far (suggested ~6 m). */
   fieldRange: 6,
-  /** Gamepad: a tap drops this far out along the aim; holding slides it out to fieldRange. */
+  /** Gamepad: a drop lands this far out along the aim when the aiming stick rests; pushed, it says how far. */
   padTapRange: 4,
   fieldDropCooldown: 0.35,
   /**
@@ -183,13 +183,15 @@ export const MAGE = {
     /** How near a hunter must come to a shape's edge to erase it (a circle's 3 m from its centre is 1 m from its edge). */
     eraseEdge: 1,
     /**
-     * The crack: metres long and half its width; it runs its length in `grow`
-     * seconds from `start` of it, `back` of it behind the aim. Made of legs of `step` metres that lean up to
-     * `wander` radians off the aim, keeping `clear` metres off a wall ahead.
+     * The strip a held drop is pulled into (Gus, 2026-12-23): a drag under `min`
+     * metres is still a splash, `max` is as long as it gets, counted in notches.
+     * It runs out in `grow` seconds from `start` of its length. Its middle walks
+     * in legs of `step` metres that lean up to `wander` radians, `clear` metres
+     * off a wall ahead; `swell` and `rag` keep its sides uneven.
      */
-    crack: { length: 8.4, half: 0.85, back: 0.35, start: 0.12, grow: 0.35, step: 0.6, wander: 0.5, clear: 0.3, jag: 0.5 },
+    strip: { min: 1, max: 8, notch: 0.25, start: 0.1, grow: 0.3, step: 0.6, wander: 0.4, clear: 0.3, swell: 0.7, rag: 0.9 },
     /**
-     * The splash every field lands as: from `start` of its area to all of it in
+     * The splash a tap lands: from `start` of its area to all of it in
      * `grow` seconds. Its body has between arms[0] and arms[1] arms, each `long`
      * times the body further and `wide` radians to a side; `lasting` calms those
      * of a world object's. `rough` and `wobble` ruffle the whole outline.
@@ -377,4 +379,4 @@ export const MAGE = {
 
 /** Hash of MAGE: two sessions with the same hash were played on the same numbers. */
 export const MAGE_HASH = configHash(MAGE);
-export const MAGE_VERSION = '0.4.0';
+export const MAGE_VERSION = '0.5.0';

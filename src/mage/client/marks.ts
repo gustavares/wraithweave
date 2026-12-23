@@ -6,7 +6,7 @@
  */
 import * as THREE from 'three';
 import type { RenderView } from 'gravemind/core';
-import { shapeCut, trace, viewAge, type DrawnShape, type FieldShapes } from './shapes.js';
+import { shapeCut, trace, viewAge, type DrawnShape, type DropAim, type FieldShapes } from './shapes.js';
 import { EMOTION_COLOR, MA, MAGE, TEAM, TEAM_COLOR, UNIT, UNIT_ARCHES } from '../sim/config.js';
 
 const tmpM = new THREE.Matrix4();
@@ -141,7 +141,7 @@ export class Marks {
   private readonly fx: Fx[] = [];
   private readonly lines: { ax: number; az: number; bx: number; bz: number; color: number; t: number }[] = [];
   /** The aim reticle and the preview of where a field would drop. */
-  aim = { x: 0, z: 0, on: false, drop: -1 };
+  aim: { x: number; z: number; on: boolean; drop: number; at?: DropAim } = { x: 0, z: 0, on: false, drop: -1 };
 
   constructor(private readonly areas: FieldShapes) {
     // A swing's arc (centred on +Z after flat(), so yaw turns it to the swing's heading): the staff's arc wide, from 0.4 to 1 of the reach (scaled per swing).
@@ -247,7 +247,7 @@ export class Marks {
       this.rings.add(mage.x, 0.04, mage.z, MAGE.fieldRange, 0xffffff, 0.08);
       this.rings.add(this.aim.x, 0.08, this.aim.z, 0.35, 0xffffff, 0.8);
       if (this.aim.drop >= 0) {
-        const at = this.areas.aim(mage.x, mage.z, this.aim.x, this.aim.z, 0, outline, shaped);
+        const at = this.areas.aim(mage.x, mage.z, this.aim.at?.x ?? this.aim.x, this.aim.at?.z ?? this.aim.z, 0, outline, shaped, this.aim.at?.px, this.aim.at?.pz);
         const color = EMOTION_COLOR[this.aim.drop]!;
         if (at.d) this.ground.line(at.d, shapeCut(at.d.shape, 1e3), 0.08, color, 0.6);
         else this.rings.add(at.x, 0.08, at.z, MAGE.fieldRadius, color, 0.6);

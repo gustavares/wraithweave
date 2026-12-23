@@ -10,7 +10,7 @@
  * ground so it shows behind bodies. White-hot is kept for the instant of a hit.
  */
 import * as THREE from 'three';
-import { crackReach, trace, type DrawnShape, type FieldShapes } from '../mage/client/shapes.js';
+import { stripReach, trace, type DrawnShape, type FieldShapes } from '../mage/client/shapes.js';
 import type { Style } from './styles.js';
 
 /** Emotions, index as EMO: main, hot and deep colours (sRGB). */
@@ -86,31 +86,33 @@ const FIELD_V = `
 attribute vec4 a0,a1,a2,a3,a4; varying vec2 vP; varying vec4 vC,vD; varying float vR; varying vec4 vS; varying vec2 vU; varying float vReach;
 void main(){ vec2 q=position.xz*1.22; vC=a1; vD=a2; vR=a0.w; vS=a3; vReach=a4.w; if(a2.w>.5) q=(a4.xy+position.xz*a4.z-a0.xz)/a0.w; vP=q; vU=(a0.xz+q*a0.w-a3.xy)*a3.z; gl_Position=projectionMatrix*viewMatrix*vec4(a0.x+q.x*a0.w,a0.y,a0.z+q.y*a0.w,1.); }`;
 // a1: emotion, team, life 0..1, fade · a2: seed (with a shape: metres round it), kind (0 field, 1 zone, 2 preview), age, 1 + the layer of its shape (0 a circle)
-// a3: the shape grid's corner, 1 over its side, how far it has got · a4: the square that holds it, a crack's reach (0 a splash, -1 one still growing)
+// a3: the shape grid's corner, 1 over its side, how far it has got · a4: the square that holds it, a strip's length (0 a splash, -1 one still growing)
 const FIELD_F = `
 uniform float time,toon,power; uniform vec3 M[7],H[7],D[7],T[4]; uniform highp sampler2DArray shapes,rims; varying vec2 vP; varying vec4 vC,vD; varying float vR; varying vec4 vS; varying vec2 vU; varying float vReach; ${NOISE} ${EDGE}
 float vedge(vec2 p){ vec2 n=floor(p),f=fract(p),mr=vec2(0.); float md=8.; vec2 mg=vec2(0.); for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ vec2 g=vec2(i,j),r=g+h22(n+g)-f; float d=dot(r,r); if(d<md){ md=d; mr=r; mg=g; } } md=8.; for(int j=-2;j<=2;j++) for(int i=-2;i<=2;i++){ vec2 g=mg+vec2(i,j),r=g+h22(n+g)-f; if(dot(mr-r,mr-r)>1e-5) md=min(md,dot(.5*(mr+r),normalize(r-mr))); } return md; }
-void main(){ int e=int(vC.x+.5); float kind=vD.y,seed=vD.x*13.7,age=vD.z,t=time; vec2 p=vP; bool shp=vD.w>.5,crack=shp&&vReach>0.; float along=0.,side=0.,off=0.,ra,ea=0.;
+void main(){ int e=int(vC.x+.5); float kind=vD.y,seed=vD.x*13.7,age=vD.z,t=time; vec2 p=vP; bool shp=vD.w>.5,strip=shp&&vReach>0.; float along=0.,side=0.,off=0.,ra,ea=0.;
  if(shp){ float l=vD.w-1.,h=1./64.; vec3 s=texture(shapes,vec3(vU,l)).rgb; vec3 q=texture(rims,vec3(vU,l)).rgb; ea=atan(q.y,q.x); ra=max(s.r/max(vS.w,.01),0.); along=s.g; side=s.b;
-  if(crack) off=max(s.r,abs(s.g)-vS.w); else { vec2 g=vec2(texture(shapes,vec3(vU+vec2(h,0.),l)).r-texture(shapes,vec3(vU-vec2(h,0.),l)).r,texture(shapes,vec3(vU+vec2(0.,h),l)).r-texture(shapes,vec3(vU-vec2(0.,h),l)).r)*vS.z*32.; off=vReach<-.5?(s.r-vS.w)/clamp(length(g),.35,4.):q.z; }
+  if(strip) off=vS.w<vReach-.01?max(s.r,s.g-vS.w):q.z; else { vec2 g=vec2(texture(shapes,vec3(vU+vec2(h,0.),l)).r-texture(shapes,vec3(vU-vec2(h,0.),l)).r,texture(shapes,vec3(vU+vec2(0.,h),l)).r-texture(shapes,vec3(vU-vec2(0.,h),l)).r)*vS.z*32.; off=vReach<-.5?(s.r-vS.w)/clamp(length(g),.35,4.):q.z; }
  } else { float grow=1.-pow(1.-clamp(age/.35,0.,1.),3.); p/=max(grow,.02); ra=length(p); }
  // r is 0 in the middle and 1 at the edge whatever the outline, in true widths near that edge; ea runs round the outline.
- float r=shp?max(mix(ra,1.+off/vR,crack?1.:smoothstep(.55,.9,ra)),0.):ra,a=atan(p.x,p.y),aa=max(fwidth(r),.004); if(r>1.24) discard;
+ float hw=strip?(sqrt(vReach*vReach+9.87*vR*vR)-vReach)/3.1416:1.; if(strip) ra=max(1.+off/hw,0.); float r=shp?max(mix(ra,1.+off/vR,smoothstep(.55,.9,ra)),0.):ra,a=atan(p.x,p.y),aa=max(fwidth(r),.004); if(r>1.24) discard;
  float in_=smoothstep(aa,-aa,r-1.); vec2 w=p*vR; float pat=0.,dark=.28,hot=0.;
- if(e==1&&crack){ float n=fb(w*1.6+seed),mouth=smoothstep(vReach,vReach*.55,abs(along)); float gap=side-(.05+.2*n*mouth+.05*sin(t*2.6-abs(along)*1.6)); float d=vedge(w*1.5+seed+n*.6); float beat=.6+.4*sin(t*3.4-abs(along)*2.2+n*4.); float near=smoothstep(.95,.1,side);
+ if(e==1&&strip){ float n=fb(w*1.6+seed),mouth=smoothstep(-.6,1.4,min(along,vReach-along)); float gap=side-(.03*mouth+.24*n*mouth*hw+.05*sin(t*2.6-along*1.6)); float d=vedge(w*1.5+seed+n*.6); float beat=.6+.4*sin(t*3.4-along*2.2+n*4.); float near=smoothstep(hw,.1,side);
   hot=smoothstep(.07,-.05,gap)+smoothstep(.03,0.,d)*beat*near*.75; pat=smoothstep(.5,-.05,gap)*.75+smoothstep(.09,0.,d)*beat*(.3+.7*near)+smoothstep(.36,0.,d)*.14; dark=.8; }
  else if(e==1){ vec2 q=w*.95+seed; q+=(vec2(vn(q*1.7),vn(q*1.7+9.))-.5)*.7; float d=vedge(q); float beat=.55+.45*sin(t*3.2-r*4.+fb(q)*5.); pat=smoothstep(.075,.0,d)*beat+smoothstep(.34,0.,d)*.2; hot=smoothstep(.028,0.,d)*beat; dark=.72; }
+ else if(e==2&&strip){ vec2 q=w*1.1+vec2(fb(w*.7+t*.12),fb(w*.7-t*.1+7.))*1.6; float n=fb(q+seed-t*.18),m=fb(q*2.1-seed+t*.12); pat=smoothstep(.46,.72,n)*.55+smoothstep(.58,.7,m)*.4; hot=smoothstep(.7,.82,m)*.16; dark=.8; }
  else if(e==2){ vec2 q=rot(1.5/(r+.28)+t*.55)*w; float n=fb(q*1.15+seed),m=fb(q*2.4-seed); pat=smoothstep(.5,.72,n)*.5+smoothstep(.61,.7,m)*.4; hot=smoothstep(.72,.82,m)*.14; dark=.82-.2*r; }
  else if(e==3){ for(int l=0;l<3;l++){ float fl=float(l); vec2 q=w*(.95+.25*fl)+seed+fl*4.3,i=floor(q); float h=h12(i+fl*7.),ph=fract(t*(.55+.2*h)+h*7.); vec2 c=fract(q)-.5-(h22(i+fl)-.5)*.35; float d=length(c); pat+=smoothstep(.05,.0,abs(d-ph*.46))*(1.-ph)*.8; hot+=smoothstep(.03,.0,abs(d-ph*.46))*(1.-ph)*(1.-ph)*.5; } pat+=.12*fb(w*.8+vec2(t*.1,0.)+seed); dark=.7; if(shp){ float n=fb(w*1.1+seed),s=sin(off*9.+t*1.5+n*5.); pat+=smoothstep(.55,1.,s)*.34*smoothstep(-1.5,-.1,off); hot+=smoothstep(.93,1.,s)*.25*smoothstep(-.9,-.1,off); } }
  else if(e==4){ float s=sin(a*7.+t*.35)*.5+.5,s2=sin(a*12.-t*.22+1.)*.5+.5; pat=(pow(s,5.)*.5+pow(s2,8.)*.35)*smoothstep(1.02,.12,r)+pow(max(1.-r,0.),2.)*.55; hot=pow(max(1.-r*1.7,0.),2.)*.6; dark=.3; }
+ else if(e==5&&strip){ float g=min(1.,min(along+.4,vReach-along+.4)/1.2),n=fb(w*1.3+seed)-.5,o=t*.35; float v1=abs(side-hw*g*(.34+.3*sin(along*1.9-o)+.35*n)),v2=abs(side-hw*g*(.34-.3*sin(along*1.9-o)-.3*n)),v3=abs(side-hw*(.3+.5*fract(along*.8-o*.4)))+.12*step(.5,fract(along*.8-o*.4)); pat=smoothstep(.1,.03,v1)*.75+smoothstep(.08,.02,v2)*.6+smoothstep(.05,.01,v3)*.4; hot=smoothstep(.035,0.,v1)*.6; dark=.64; }
  else if(e==5){ float l=log(r+.06),s=abs(fract(a/6.2831853*4.+l*1.15-t*.13)-.5),b=abs(fract(a/6.2831853*4.-l*2.6+t*.13)-.5); float wd=.16*(1.-r*.55); pat=smoothstep(wd,wd*.35,s)*.7+smoothstep(.05,.0,b)*smoothstep(.34,.16,s)*.7; hot=smoothstep(.03,0.,s)*.6; pat*=smoothstep(.04,.3,r); dark=.64; }
  else if(e==6){ float s=sin(r*11.-t*1.25+.5*sin(a*3.+t*.3)); pat=pow(max(s,0.),3.)*.42+.1; hot=pow(max(s,0.),18.)*.3; dark=.42; }
  else { float n=fb(w*.9+vec2(t*.22,-t*.13)+seed); pat=smoothstep(.42,.75,n)*.5; dark=.2; }
  if(kind>.5&&kind<1.5){ float rr=abs(r-.8); float tick=step(.62,fract((a+t*.4)/6.2831853*18.)); float g=smoothstep(.012+aa,.0,rr)+smoothstep(.045,.03,rr)*tick*.8+smoothstep(.012+aa,0.,abs(r-.32))*.7; vec2 q=rot(-t*.3)*p; float tri=max(abs(q.x)*.866+q.y*.5,-q.y); g+=smoothstep(.01+aa,0.,abs(tri-.4))*.7; q=rot(3.14159)*q; tri=max(abs(q.x)*.866+q.y*.5,-q.y); g+=smoothstep(.01+aa,0.,abs(tri-.4))*.7; pat+=g*.55; hot+=g*.22; dark+=.1; }
- vec3 m=M[e]; float band=smoothstep(.66,1.,r)*(crack?0.:.3); float life=vC.z; float fade=vC.w;
+ vec3 m=M[e]; float band=smoothstep(.66,1.,r)*(strip?0.:.3); float life=vC.z; float fade=vC.w;
  vec3 c; float al;
  if(toon>.5){ float q=step(.34,pat); c=mix(D[e]*1.4+m*.16,m*.8,q); c=mix(c,H[e]*1.05,step(.42,hot)); al=mix(.58,.92,q); c+=m*band*.8; c*=in_*al; al*=in_; }
- else { c=(m*(.05+pat*1.15+band)+H[e]*hot*1.4)*power*in_; al=clamp(dark,0.,.86)*in_*(.85+.15*r); if(crack) c*=mix(.12,1.,smoothstep(.98,.86,r)); }
+ else { c=(m*(.05+pat*1.15+band)+H[e]*hot*1.4)*power*in_; al=clamp(dark,0.,.86)*in_*(.85+.15*r); if(strip) c*=mix(.12,1.,smoothstep(.98,.86,r)); }
  float wd=clamp(.075/vR,.016,.05)*(toon>.5?1.5:1.),n=floor((shp?vD.x/6.2831853:vR)*(vC.y>.5&&vC.y<1.5?13.:9.));
  float ed=teamEdge(r,(shp?ea:a)+3.14159,wd,vC.y,n,aa); float arc=step((shp?ea:a)/6.2831853+.5,life); ed*=mix(.3,1.,arc); if(kind>1.5){ ed*=.6; c*=.5; al*=.4; }
  vec3 tc=T[int(vC.y+.5)]; if(toon>.5){ float ink=smoothstep(wd*1.3+aa,wd*1.3-aa,abs(r-1.)); c=mix(c,vec3(.01,.004,.02),ink*.9); al=max(al,ink*.9); }
@@ -291,7 +293,7 @@ export class Fx {
       const s = d.shape;
       b.data[2]![i * 4] = d.round;
       b.data[3]!.set([s.x0, s.z0, 1 / (s.n * s.cell), cut], i * 4);
-      b.data[4]!.set([d.bx, d.bz, d.half, s.kind === 'crack' ? crackReach(s) : cut < s.levels[100]! ? -1 : 0], i * 4);
+      b.data[4]!.set([d.bx, d.bz, d.half, s.kind === 'strip' ? stripReach(s) : cut < s.levels[100]! ? -1 : 0], i * 4);
     }
     if (kind > 1.5) return;
     if (d) {

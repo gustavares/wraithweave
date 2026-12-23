@@ -48,7 +48,8 @@ export class Demo {
     if (hit(30)) this.send('drop', { slot: 0, x: me.x + fx * near, z: me.z + fz * near });
     if (hit(210)) this.send('drop', { slot: 1, x: me.x + fx * 4.4 - fz * 1.6, z: me.z + fz * 4.4 + fx * 1.6 });
     if (hit(400)) this.send('drop', { slot: 2, x: me.x - fz * 1.8, z: me.z + fx * 1.8 });
-    if (hit(620)) this.send('drop', { slot: 0, x: this.aim.x, z: this.aim.z });
+    // Pulled across the way to the foe: a line to shoot through.
+    if (hit(620)) this.send('drop', { slot: 0, x: me.x + fx * near - fz * 3.4, z: me.z + fz * near + fx * 3.4, px: fz * 6.8, pz: -fx * 6.8 });
     if (hit(800)) this.send('drop', { slot: 1, x: me.x + fx * near, z: me.z + fz * near });
     if (hit(150) || hit(470) || hit(700)) this.send('cast', { shape: 'orb', x: this.aim.x, z: this.aim.z });
     else if (hit(300) || hit(900)) this.send('cast', { shape: 'wall', x: me.x + fx * near, z: me.z + fz * near });

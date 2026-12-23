@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { EMO, FIELD, MA, MAGE, TEAM, type Emotion } from '../src/mage/sim/config.js';
 import { createMageWorld, inField, stepMage, type Field, type MageCommand, type MageHud, type MageWorld, type Unit } from '../src/mage/sim/game.js';
-import { makeShape, outlineYaw, placeField, shapeEdge, type FieldShape } from '../src/mage/sim/shapes.js';
+import { makeShape, outlineYaw, placeField, readYaw, shapeEdge, type FieldShape } from '../src/mage/sim/shapes.js';
 import { arenaTilemap } from '../src/mage/sim/arena.js';
 
 const open = (): boolean => false;
@@ -22,41 +22,54 @@ function ground(s: FieldShape, age: number, solid: (x: number, z: number) => boo
       }
   return { area, near, far };
 }
-const rage = (o = {}): FieldShape => makeShape({ crack: true, x: 8, z: 8, yaw: E, seed: 3, radius: 2, ...o }, open);
+const strip = (long: number, o = {}): FieldShape => makeShape({ long, x: 8, z: 8, yaw: E, seed: 3, radius: 2, ...o }, open);
 const splash = (seed: number, o = {}): FieldShape => makeShape({ x: 8, z: 8, yaw: E, seed, radius: 2, ...o }, open);
 const circle = Math.PI * 4;
 
-describe('the crack', () => {
-  it('covers about the ground its circle would, long and narrow, any way it is aimed', () => {
-    for (const yaw of [0, 0.7, E, 2.6, 4, 5.5]) {
-      const s = rage({ yaw });
-      const { area } = ground(s, 9);
-      expect(area).toBeGreaterThan(circle * 0.8);
-      expect(area).toBeLessThan(circle * 1.25);
-      // The spot aimed at is in it, and more than a circle's reach along the aim both ways; a circle's reach to the side is not.
-      const in_ = (along: number, off: number): boolean => shapeEdge(s, 8 + Math.sin(yaw) * along + Math.cos(yaw) * off, 8 + Math.cos(yaw) * along - Math.sin(yaw) * off, 9) <= 0;
-      expect(in_(0, 0)).toBe(true);
-      expect([-0.6, 0, 0.6].some((o) => in_(4, o))).toBe(true);
-      expect(in_(0, 1.8)).toBe(false);
-      expect(in_(0, -1.8)).toBe(false);
-    }
+describe('the strip', () => {
+  it('runs from where it was pressed to where it was let go, over the same ground, thinner the longer it is', () => {
+    for (const yaw of [0, 0.7, E, 2.6, 4, 5.5])
+      for (const seed of [1, 9, 40]) {
+        const widths: number[] = [];
+        for (const long of [2, 4, 6, 8]) {
+          const s = strip(long, { yaw, seed });
+          const at = (along: number, off: number): number => shapeEdge(s, 8 + Math.sin(yaw) * along + Math.cos(yaw) * off, 8 + Math.cos(yaw) * along - Math.sin(yaw) * off, 9);
+          expect(at(0, 0)).toBeLessThanOrEqual(0);
+          expect(at(long, 0)).toBeLessThanOrEqual(0);
+          expect(at(-3, 0)).toBeGreaterThan(0);
+          expect(at(long + 3, 0)).toBeGreaterThan(0);
+          const { area } = ground(s, 9);
+          expect(area / circle).toBeGreaterThan(0.9);
+          expect(area / circle).toBeLessThan(1.1);
+          // Mean width half way along, and never too thin to stand in.
+          let wide = 0;
+          for (let a = long * 0.25; a <= long * 0.75; a += long * 0.05) {
+            let w = 0;
+            for (let o = -4; o < 4; o += 0.05) if (at(a, o) <= 0) w += 0.05;
+            expect(w).toBeGreaterThan(0.6);
+            wide += w / 11;
+          }
+          widths.push(wide);
+        }
+        // They swell and narrow at random, so only the ends of the range are sure to be in order.
+        expect(widths[3]!).toBeLessThan(widths[0]! * 0.75);
+      }
   });
-  it('opens in a moment, from the aim outward', () => {
-    const s = rage();
-    expect(ground(s, 0).area).toBeLessThan(ground(s, 0.15).area);
-    expect(ground(s, 0.15).area).toBeLessThan(ground(s, 0.4).area);
-    expect(ground(s, 0.4).area).toBeCloseTo(ground(s, 9).area, 3);
+  it('runs out from where it was pressed, in a moment', () => {
+    const s = strip(8);
+    expect(shapeEdge(s, 8, 8, 0)).toBeLessThanOrEqual(0);
+    expect(shapeEdge(s, 15.5, 8, 0.1)).toBeGreaterThan(0);
+    expect(ground(s, 0.1).area).toBeLessThan(ground(s, 0.2).area);
+    expect(ground(s, 0.35).area).toBeCloseTo(ground(s, 9).area, 3);
   });
   it('slides along a wall it meets and never comes out the other side', () => {
     const wall = (x: number): boolean => x > 11 && x < 12;
-    const s = makeShape({ crack: true, x: 9.5, z: 8, yaw: E, seed: 3, radius: 2 }, wall);
-    const g = ground(s, 9, wall);
-    expect(g.far).toBeLessThanOrEqual(11.01);
-    expect(g.area).toBeGreaterThan(circle * 0.6);
+    const s = makeShape({ long: 7, x: 9.5, z: 8, yaw: E + 0.4, seed: 3, radius: 2 }, wall);
+    expect(ground(s, 9, wall).far).toBeLessThanOrEqual(11.01);
   });
-  it('goes through a doorway it is aimed at', () => {
-    const s = makeShape({ crack: true, x: 8, z: 8, yaw: E, seed: 3, radius: 2 }, door);
-    expect(ground(s, 9, door).far).toBeGreaterThan(12.3);
+  it('goes through a doorway it is pulled through', () => {
+    const s = makeShape({ long: 7, x: 8, z: 8, yaw: E, seed: 3, radius: 2 }, door);
+    expect(ground(s, 9, door).far).toBeGreaterThan(14);
   });
 });
 
@@ -105,9 +118,9 @@ describe('the splash', () => {
     expect(through).toBeGreaterThan(5);
   });
   it('comes whole out of the yaw a snapshot carries', () => {
-    for (const yaw of [-3.14159, -1, 0, 2, 3.14159, 40]) for (const k of [0, 1, 77, 199]) {
-      const y = Math.fround(outlineYaw(yaw, k));
-      expect(Math.round(y / (Math.PI * 2))).toBeCloseTo(k);
+    for (const yaw of [-3.14159, -1, 0, 2, 3.14159, 40]) for (const k of [0, 1, 33, 63]) for (const long of [0, 1, 4.25, 8, 10.5]) {
+      const y = Math.fround(outlineYaw(yaw, k, long));
+      expect(readYaw(y)).toEqual({ outline: k, long });
       expect(Math.cos(y - yaw)).toBeGreaterThan(0.999);
     }
   });
@@ -189,7 +202,7 @@ describe('the rules follow the shape', () => {
     r.put(r.world.state.mage, 5, 8.5);
     const shown = r.hud().outline;
     const f = r.drop(0, 9, 8.5);
-    expect(Math.round(r.world.store.yaw[f.slot]! / (Math.PI * 2))).toBe(shown);
+    expect(readYaw(r.world.store.yaw[f.slot]!)).toEqual({ outline: shown, long: 0 });
     expect(r.hud().outline).not.toBe(shown);
   });
 
@@ -202,6 +215,56 @@ describe('the rules follow the shape', () => {
     const st = r.world.store;
     const big = Array.from({ length: st.count }, (_, i) => i).find((i) => st.arch[i] === MA.field && st.state[i]! & FIELD.BIG)!;
     const s = (st.cold[big] as Field).shape!;
+    expect(ground(s, 9).area).toBeGreaterThan(circle * 1.8);
+  });
+
+  /** Drop slot 0 at (9, 8.5) pulled by (px, pz). */
+  const pulled = (r: Rig, px: number, pz: number): Field => {
+    r.put(r.world.state.mage, 5, 8.5);
+    r.send('drop', { slot: 0, x: 9, z: 8.5, px, pz });
+    r.step(40);
+    return r.world.store.get<Field>(r.world.state.ownFields.at(-1)!)!;
+  };
+  it('a drop pulled across the lane is a strip there, and a bolt down the lane crosses it', () => {
+    const r = new Rig([EMO.hope, EMO.rage, EMO.fear]);
+    const f = pulled(r, 0, -6);
+    expect(f.shape!.kind).toBe('strip');
+    expect(inField(r.world, f, 9, 2.7)).toBe(true);
+    expect(inField(r.world, f, 11, 8.5)).toBe(false);
+    r.put(r.world.state.mage, 5, 4);
+    r.send('cast', { shape: 'bolt', x: 20, z: 4 });
+    r.step(90);
+    expect(r.hud().log[0]).toContain('Hope');
+  });
+  it('a small slip of the hand is still a splash, and a wild pull no longer than the longest strip', () => {
+    expect(pulled(new Rig(), 0.6, 0.3).shape!.kind).toBe('splash');
+    const f = pulled(new Rig(), 500, 0);
+    expect(f.shape!.path.at(-1)!.x).toBeLessThan(9 + MAGE.shapes.strip.max + 0.1);
+    expect(pulled(new Rig(), NaN, Infinity).shape!.kind).toBe('splash');
+  });
+  it('Fear pushes out of the side of a strip, not along it', () => {
+    const r = new Rig([EMO.fear, EMO.rage, EMO.hope]);
+    const f = pulled(r, 7, 0);
+    const id = r.world.state.dummies[0]!;
+    const mid = f.shape!.path[Math.floor(f.shape!.path.length / 2)]!;
+    const u = r.put(id, mid.x, mid.z + 0.3);
+    const st = r.world.store;
+    const x = st.x[u.slot]!;
+    const z = st.z[u.slot]!;
+    r.step(12);
+    expect(Math.abs(st.z[u.slot]! - z)).toBeGreaterThan(Math.abs(st.x[u.slot]! - x));
+  });
+  it('a zone cast on a strip makes it longer and wider where it lies', () => {
+    const r = new Rig();
+    const f = pulled(r, 6, 0);
+    const x = r.world.store.x[f.slot]!;
+    r.send('cast', { shape: 'zone', x: 11, z: 8.5 });
+    r.step(40);
+    const st = r.world.store;
+    const i = Array.from({ length: st.count }, (_, k) => k).find((k) => st.arch[k] === MA.field && st.state[k]! & FIELD.BIG)!;
+    const s = (st.cold[i] as Field).shape!;
+    expect(s.kind).toBe('strip');
+    expect(st.x[i]).toBeCloseTo(x);
     expect(ground(s, 9).area).toBeGreaterThan(circle * 1.8);
   });
 

@@ -20,6 +20,7 @@
 import type { Vec2 } from 'gravemind/core';
 import { MAGE } from '../sim/config.js';
 import type { CastShape } from '../sim/game.js';
+import type { DropAim } from './shapes.js';
 
 export interface InputDeps {
   surface: HTMLElement;
@@ -48,20 +49,26 @@ const PAD_SLOTS: [number, number][] = [
   [PAD.RIGHT, 2]
 ];
 const DEAD = 0.22;
-/** Holding a D-pad direction slides the drop from padTapRange to fieldRange over this long. */
-const SLIDE = 0.6;
+/** A drop let go sooner than this (s) is a tap, however the cursor or stick moved. */
+const TAP = 0.15;
 /** How often the gamepad is sampled between frames (ms), so a quick tap is not lost. */
 const PAD_SAMPLE_MS = 8;
 
 export class MageInput {
   /** Where you aim (world), and whether there is an aim yet. */
   readonly aim = { x: 0, z: 0, on: false };
-  /** The slot a held D-pad direction or 1/2/3 key is about to drop (the preview shows it), or -1. */
+  /**
+   * A drop being held: pressed at a spot, pulled from there. Let go at once it
+   * is a splash; pulled, it is a strip to where you let go. The preview shows it.
+   */
+  private hold: { slot: number; code: string; button: number; t: number; x: number; z: number; px: number; pz: number } | null = null;
+  /** The slot being held, or -1. */
   get dropping(): number {
-    return this.padDropping >= 0 ? this.padDropping : this.keySlot;
+    return this.hold ? this.hold.slot : -1;
   }
-  private padDropping = -1;
-  private keySlot = -1;
+  get dropAt(): DropAim | null {
+    return this.hold;
+  }
   device: 'mouse' | 'pad' = 'mouse';
   private readonly keys = new Set<string>();
   private pointer = { x: 0, y: 0, in: false };
@@ -79,7 +86,6 @@ export class MageInput {
   private padLatch: boolean[] = [];
   /** Gamepad aim, relative to the mage (kept when the stick lets go). */
   private padAim = { dx: 1, dz: 0, dist: 5 };
-  private dropHold: { button: number; slot: number; t: number } | null = null;
   private readonly scratch = { x: 0, z: 0 };
 
   constructor(private readonly deps: InputDeps) {
@@ -120,11 +126,15 @@ export class MageInput {
     window.addEventListener('keydown', (e) => this.keyDown(e));
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
-      if (this.keySlot >= 0 && SLOT_KEYS[e.code] === this.keySlot) this.dropKey();
+      if (this.hold && this.hold.code === e.code) {
+        this.pointAim();
+        this.pull(this.aim.x - this.hold.x, this.aim.z - this.hold.z);
+        this.letGo();
+      }
     });
     window.addEventListener('blur', () => {
       this.keys.clear();
-      this.keySlot = -1;
+      this.hold = null;
       this.held.bolt = this.held.orb = false;
     });
     setInterval(() => this.samplePad(), PAD_SAMPLE_MS);
@@ -162,9 +172,8 @@ export class MageInput {
     if (shape) return this.cast(shape);
     const slot = SLOT_KEYS[code];
     if (slot !== undefined) {
-      // Held, it shows the outline the field will have; let go (or press another), it drops.
-      if (this.keySlot >= 0) this.dropKey();
-      this.keySlot = slot;
+      if (this.hold) this.letGo();
+      if (this.aim.on) this.hold = { slot, code, button: -1, t: 0, x: this.aim.x, z: this.aim.z, px: 0, pz: 0 };
       return;
     }
     switch (code) {
@@ -191,10 +200,18 @@ export class MageInput {
     }
   }
 
-  private dropKey(): void {
-    this.pointAim();
-    this.deps.send('drop', { slot: this.keySlot, x: this.aim.x, z: this.aim.z });
-    this.keySlot = -1;
+  /** Pull the held drop out from where it was pressed. */
+  private pull(px: number, pz: number): void {
+    if (!this.hold) return;
+    const tap = this.hold.t < TAP;
+    this.hold.px = tap ? 0 : px;
+    this.hold.pz = tap ? 0 : pz;
+  }
+  private letGo(): void {
+    if (!this.hold) return;
+    const { slot, x, z, px, pz } = this.hold;
+    this.hold = null;
+    this.deps.send('drop', { slot, x, z, px, pz });
   }
 
   private cast(shape: CastShape): void {
@@ -247,6 +264,10 @@ export class MageInput {
       this.aim.x = m.x + this.padAim.dx * this.padAim.dist;
       this.aim.z = m.z + this.padAim.dz * this.padAim.dist;
       this.aim.on = true;
+    }
+    if (this.hold && this.hold.button < 0) {
+      this.hold.t += dt;
+      this.pull(this.aim.x - this.hold.x, this.aim.z - this.hold.z);
     }
     if (this.aim.on) this.deps.send('aim', { x: this.aim.x, z: this.aim.z });
     // Held casts repeat as soon as recovery allows.
@@ -323,24 +344,23 @@ export class MageInput {
     if (pressed(PAD.R3)) this.deps.rotate(1);
     if (pressed(PAD.BACK)) this.deps.restart();
     if (pressed(PAD.START)) this.deps.toggleHelp();
-    // D-pad: tap = 4 m out along the aim, hold to slide to 6 m, release drops.
+    // D-pad: pressed, the drop is set down along the aim (as far as the stick is
+    // pushed, 4 m when it rests). Held, the aiming stick pulls it out from there:
+    // its direction the way, its push how far; at rest it is a splash again.
     for (const [btn, slot] of PAD_SLOTS) {
-      if (pressed(btn) && !this.dropHold) this.dropHold = { button: btn, slot, t: 0 };
+      if (!pressed(btn) || this.hold) continue;
+      const p = at(mag > 0 ? Math.min(MAGE.fieldRange, this.padAim.dist) : MAGE.padTapRange);
+      this.hold = { slot, code: '', button: btn, t: 0, x: p.x, z: p.z, px: 0, pz: 0 };
     }
-    this.padDropping = -1;
-    if (this.dropHold) {
-      this.dropHold.t += dt;
-      const k = Math.min(1, this.dropHold.t / SLIDE);
-      const dist = MAGE.padTapRange + (MAGE.fieldRange - MAGE.padTapRange) * k;
-      const p = at(dist);
-      this.aim.x = p.x;
-      this.aim.z = p.z;
-      this.padDropping = this.dropHold.slot;
-      if (released(this.dropHold.button)) {
-        this.deps.send('drop', { slot: this.dropHold.slot, x: p.x, z: p.z });
-        this.dropHold = null;
-        this.padDropping = -1;
-      }
+    if (this.hold && this.hold.button >= 0) {
+      const h = this.hold;
+      if (!released(h.button)) {
+        h.t += dt;
+        const far = mag * MAGE.shapes.strip.max;
+        this.pull(this.padAim.dx * far, this.padAim.dz * far);
+        this.aim.x = h.x + h.px;
+        this.aim.z = h.z + h.pz;
+      } else this.letGo();
     }
     this.padPrev = down;
     return { sx: lx, sy: -ly, rt: !!down[PAD.RT], lt: !!down[PAD.LT] };

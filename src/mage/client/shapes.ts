@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import type { RenderView } from 'gravemind/core';
 import { arenaTilemap } from '../sim/arena.js';
 import { FIELD, MA, MAGE } from '../sim/config.js';
-import { crackReach, outlineYaw, placeField, shapeCut, shapeEdge, shapeOfField, type FieldShape } from '../sim/shapes.js';
+import { stripReach, outlineYaw, placeField, shapeCut, shapeEdge, shapeOfField, type FieldShape } from '../sim/shapes.js';
 
 /** One outline: line pieces (x, z, x, z) and triangles (x, z) of the ground inside. */
 export interface Trace {
@@ -30,6 +30,14 @@ export interface DrawnShape {
   round: number;
   used: number;
   trace: Trace;
+}
+
+/** A held drop: where it was pressed, and how far it is pulled from there. */
+export interface DropAim {
+  x: number;
+  z: number;
+  px: number;
+  pz: number;
 }
 
 const LAYERS = 24;
@@ -84,14 +92,14 @@ export class FieldShapes {
   }
 
   /** Where a drop aimed there would land, and its shape when it has one. */
-  aim(mx: number, mz: number, x: number, z: number, facing: number, outline: number, shaped: boolean): { x: number; z: number; d?: DrawnShape } {
-    const p = placeField(shaped, mx, mz, x, z, MAGE.fieldRange, facing, this.solid);
+  aim(mx: number, mz: number, x: number, z: number, facing: number, outline: number, shaped: boolean, px = 0, pz = 0): { x: number; z: number; d?: DrawnShape } {
+    const p = placeField(shaped, mx, mz, x, z, MAGE.fieldRange, facing, this.solid, px, pz);
     if (!shaped) return p;
-    const key = `${outline} ${p.x.toFixed(2)} ${p.z.toFixed(2)} ${p.yaw.toFixed(2)}`;
+    const key = `${outline} ${p.x.toFixed(2)} ${p.z.toFixed(2)} ${p.yaw.toFixed(2)} ${p.long}`;
     if (this.aimed?.key !== key) {
       const layer = this.aimed?.d.layer ?? this.free.pop();
       if (layer === undefined) return p;
-      const shape = shapeOfField(FIELD.SHAPED, MAGE.fieldRadius, p.x, p.z, outlineYaw(p.yaw, outline), this.solid)!;
+      const shape = shapeOfField(FIELD.SHAPED, MAGE.fieldRadius, p.x, p.z, outlineYaw(p.yaw, outline, p.long), this.solid)!;
       this.aimed = { key, d: this.lay(shape, layer), x: p.x, z: p.z };
     }
     return this.aimed;
@@ -108,7 +116,7 @@ export class FieldShapes {
     for (let i = 0; i < N * N; i++) {
       const e = s.edge[i]!;
       out[base + i * 4] = THREE.DataUtils.toHalfFloat(Math.min(100, e));
-      if (s.kind === 'crack') {
+      if (s.kind === 'strip') {
         out[base + i * 4 + 1] = THREE.DataUtils.toHalfFloat(s.along[i]!);
         out[base + i * 4 + 2] = THREE.DataUtils.toHalfFloat(Math.min(100, s.side[i]!));
       }
@@ -286,4 +294,4 @@ export function spotIn(d: DrawnShape, age: number, rnd: () => number): [number, 
   return [p.x, p.z];
 }
 
-export { crackReach, shapeCut };
+export { stripReach, shapeCut };

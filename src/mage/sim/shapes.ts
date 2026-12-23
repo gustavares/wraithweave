@@ -1,9 +1,9 @@
 /**
  * The ground a field covers. Gus, 2026-12-23: no area is a perfect circle. A
- * field lands as a splash with a random, uneven outline, a new one every time,
- * and a shape such as a crack is something the player gives it on purpose (how
- * is still open, so only the tests make one). The room's walls stop both: a
- * splash runs round corners and through doorways, a crack slides along a wall.
+ * tap lands a splash with a random, uneven outline, a new one every time; held
+ * and dragged, the same ground is pulled into a strip from where you pressed to
+ * where you let go, thinner the longer it is. The room's walls stop both: a
+ * splash runs round corners and through doorways, a strip slides along a wall.
  *
  * A shape is a small grid of distances, made once when the field drops. It is a
  * pure function of what a snapshot carries (emotion, place, heading, size) and
@@ -19,27 +19,27 @@ import { FIELD, MAGE } from './config.js';
 export type Solid = (x: number, z: number) => boolean;
 
 export interface FieldShape {
-  kind: 'crack' | 'splash';
+  kind: 'strip' | 'splash';
   /** The grid's low corner, cell size and cells a side. Values sit at cell centres. */
   x0: number;
   z0: number;
   cell: number;
   n: number;
-  /** Crack: metres outside its edge (negative inside). Splash: how late the water gets there. */
+  /** Strip: metres outside its edge (negative inside). Splash: how late the water gets there. */
   edge: Float32Array;
-  /** Crack: metres along it from where it was aimed, behind that negative. */
+  /** Strip: metres along it from where it starts. */
   along: Float32Array;
-  /** Crack: metres from its middle line. */
+  /** Strip: metres from its middle line. */
   side: Float32Array;
   /** Splash: the water's level per area filled, in steps of a hundredth of its full area. */
   levels: Float32Array;
-  /** Crack: its middle line (x, z, metres along from where it was aimed). Splash: where it was poured. */
+  /** Strip: its middle line (x, z, metres along from its start). Splash: where it was poured. */
   path: { x: number; z: number; s: number }[];
 }
 
 export interface ShapeSpec {
-  /** Pulled into a crack; without it, a splash. */
-  crack?: boolean;
+  /** Metres it was pulled out to; 0 a splash. */
+  long?: number;
   x: number;
   z: number;
   /** The way it was aimed (0 is +Z, as every yaw here). */
@@ -55,17 +55,23 @@ export interface ShapeSpec {
 /** The shape of a field from its columns in the store or a snapshot; undefined when it is a circle. */
 export function shapeOfField(state: number, radius: number, x: number, z: number, yaw: number, solid: Solid): FieldShape | undefined {
   if (!(state & FIELD.SHAPED)) return undefined;
-  return makeShape({ x, z, yaw, seed: Math.round(yaw / TURN), radius, even: (state & FIELD.LASTING) !== 0 }, solid);
+  const { outline, long } = readYaw(yaw);
+  return makeShape({ x, z, yaw, seed: outline, long, radius, even: (state & FIELD.LASTING) !== 0 }, solid);
 }
 
 const TURN = Math.PI * 2;
+/** How many random outlines there are to draw from. */
+export const OUTLINES = 64;
 /**
- * A field's yaw also says which random outline it has: that many whole turns on
- * top of its heading. So every outline is in the snapshot with no new column.
+ * A field's yaw also says which random outline it has and how far it was pulled
+ * out: both are whole turns on top of its heading. So a snapshot carries them
+ * with no new column.
  */
-export const outlineYaw = (yaw: number, outline: number): number => Math.atan2(Math.sin(yaw), Math.cos(yaw)) * 0.9999 + outline * TURN;
-/** How many outlines there are to draw from. */
-export const OUTLINES = 200;
+export const outlineYaw = (yaw: number, outline: number, long = 0): number => Math.atan2(Math.sin(yaw), Math.cos(yaw)) * 0.998 + (outline + OUTLINES * Math.round(long / MAGE.shapes.strip.notch)) * TURN;
+export function readYaw(yaw: number): { outline: number; long: number } {
+  const n = Math.max(0, Math.round(yaw / TURN));
+  return { outline: n % OUTLINES, long: Math.floor(n / OUTLINES) * MAGE.shapes.strip.notch };
+}
 
 const FAR = 1e3;
 
@@ -193,46 +199,39 @@ function wallsOf(solid: Solid, x0: number, z0: number, cell: number, n: number):
   return b;
 }
 
-/** One arm of a crack: a jagged walk of `steps` legs along a heading that slides along what it meets. */
-function crackArm(solid: Solid, yaw: number, x: number, z: number, steps: number, salt: number): { x: number; z: number }[] {
-  const c = MAGE.shapes.crack;
-  const pts: { x: number; z: number }[] = [];
+/** A strip's middle line: a slightly jagged walk to where it was pulled, sliding along what it meets. */
+function stripPath(q: ShapeSpec, solid: Solid, long: number): FieldShape['path'] {
+  const c = MAGE.shapes.strip;
+  const ex = q.x + Math.sin(q.yaw) * long;
+  const ez = q.z + Math.cos(q.yaw) * long;
+  const pts = [{ x: q.x, z: q.z, s: 0 }];
+  const steps = Math.max(1, Math.round(long / c.step));
+  const step = long / steps;
+  let x = q.x;
+  let z = q.z;
   for (let i = 0; i < steps; i++) {
-    // Zigzag about the aim: each leg leans the other way, by its own amount.
-    const lean = ((i + salt) % 2 ? 1 : -1) * c.wander * (0.35 + 0.65 * noise(x * 0.9, z * 0.9, salt)) * (i === 0 ? 0.3 : 1);
+    const left = Math.hypot(ex - x, ez - z);
+    if (left < step * 0.4) break;
+    // Each leg leans the other way by its own amount, and the last ones not at all, so it ends where you let go.
+    const lean = i > steps - 3 ? 0 : (i % 2 ? 1 : -1) * c.wander * (0.3 + 0.7 * hash(i, 7, q.seed));
+    const yaw = Math.atan2(ex - x, ez - z);
     let found = false;
     for (let k = 0; k < 13 && !found; k++) {
       // Straight on first, then ever further to either side, up to straight along a wall it hits.
-      const turn = Math.ceil(k / 2) * 0.28 * ((k % 2 ? 1 : -1) * (lean < 0 ? -1 : 1));
-      const h = yaw + lean + turn;
-      const dx = Math.sin(h);
-      const dz = Math.cos(h);
-      const nx = x + dx * c.step;
-      const nz = z + dz * c.step;
-      if (solid(nx, nz) || solid(x + dx * c.step * 0.5, z + dz * c.step * 0.5) || solid(nx + dx * c.clear, nz + dz * c.clear)) continue;
+      const h = yaw + lean + Math.ceil(k / 2) * 0.28 * ((k % 2 ? 1 : -1) * (lean < 0 ? -1 : 1));
+      const go = Math.min(step, left);
+      const nx = x + Math.sin(h) * go;
+      const nz = z + Math.cos(h) * go;
+      if (solid(nx, nz) || solid((x + nx) / 2, (z + nz) / 2) || solid(nx + Math.sin(h) * c.clear, nz + Math.cos(h) * c.clear)) continue;
       x = nx;
       z = nz;
       found = true;
     }
     if (!found) break;
-    pts.push({ x, z });
+    const p = pts[pts.length - 1]!;
+    pts.push({ x, z, s: p.s + Math.hypot(x - p.x, z - p.z) });
   }
   return pts;
-}
-
-/**
- * The crack's middle line. It opens under the aim: most of it runs on ahead,
- * the rest back toward the caster, so the spot aimed at is always in it and a
- * shot from behind it crosses it. What a wall takes from one arm the other gets.
- */
-function crackPath(q: ShapeSpec, solid: Solid, length: number): FieldShape['path'] {
-  const c = MAGE.shapes.crack;
-  const steps = Math.round(length / c.step);
-  const back = Math.round(steps * c.back);
-  let ahead = crackArm(solid, q.yaw, q.x, q.z, steps - back, 7);
-  const behind = crackArm(solid, q.yaw + Math.PI, q.x, q.z, steps - ahead.length, 8);
-  if (behind.length < back) ahead = crackArm(solid, q.yaw, q.x, q.z, steps - behind.length, 7);
-  return [...behind.map((p, i) => ({ ...p, s: -(i + 1) * c.step })).reverse(), { x: q.x, z: q.z, s: 0 }, ...ahead.map((p, i) => ({ ...p, s: (i + 1) * c.step }))];
 }
 
 export function makeShape(q: ShapeSpec, solid: Solid): FieldShape {
@@ -240,13 +239,13 @@ export function makeShape(q: ShapeSpec, solid: Solid): FieldShape {
   const scale = q.radius / MAGE.fieldRadius;
   const area = Math.PI * q.radius * q.radius;
   const empty = new Float32Array(0);
-  if (q.crack) {
-    const c = MAGE.shapes.crack;
-    const length = c.length * scale;
-    const half = c.half * scale;
-    const path = crackPath(q, solid, length);
-    const lo = path[0]!.s;
-    const hi = path[path.length - 1]!.s;
+  const path = q.long ? stripPath(q, solid, q.long) : [];
+  // Pulled straight into a wall there is nowhere to go: a splash after all.
+  if (path.length && path[path.length - 1]!.s >= 0.5) {
+    const c = MAGE.shapes.strip;
+    const long = path[path.length - 1]!.s;
+    // As much ground as the splash: with round ends, a strip this long is this wide (to a side).
+    const half = Math.min(q.radius, (Math.sqrt(long * long + Math.PI * area) - long) / Math.PI);
     let lx = Infinity;
     let hx = -Infinity;
     let lz = Infinity;
@@ -282,6 +281,8 @@ export function makeShape(q: ShapeSpec, solid: Solid): FieldShape {
       }
       return [d, s];
     };
+    const cos = Math.cos(q.yaw);
+    const sin = Math.sin(q.yaw);
     const start: number[] = [];
     const from = new Int32Array(N * N);
     const line = new Float32Array(N * N);
@@ -297,18 +298,24 @@ export function makeShape(q: ShapeSpec, solid: Solid): FieldShape {
       }
     }
     const flat = along.slice();
-    for (const i of flood(N, cell, blocked, side, start, () => 1, N * N, half * 1.5 + 1, from)) {
+    for (const i of flood(N, cell, blocked, side, start, () => 1, N * N, half * 1.7 + 1.2, from)) {
       // With nothing in the way the plain distance is the exact one.
       if (side[i]! < line[i]! * 1.08 + cell) side[i] = line[i]!;
       else along[i] = flat[from[i]!]!;
       const s = along[i]!;
-      // The far end tapers to a point; the near end stays blunt, a mouth to shoot into.
-      const wide = half * Math.min(1, 0.6 + (s - lo) / 1.6, 0.16 + (hi - s) / 2.2);
-      const jag = (noise((x0 + (i % N) * cell) * 2.3, (z0 + ((i / N) | 0) * cell) * 2.3, 3) - 0.5) * c.jag * scale;
-      edge[i] = side[i]! - wide + jag;
+      // Never an even band: it swells and narrows along the way, and its edge is ragged.
+      const wide = half * (1 + c.swell * (noise(s * 0.7 + 20, 3, q.seed) - 0.5));
+      const u = x0 + ((i % N) + 0.5) * cell - q.x;
+      const v = z0 + (((i / N) | 0) + 0.5) * cell - q.z;
+      const rag = (noise((u * cos - v * sin) * 1.5 + 50, (u * sin + v * cos) * 1.5 + 50, q.seed) - 0.5) * c.rag * half;
+      edge[i] = side[i]! - wide + rag;
     }
+    // Then let the edge out or in until it covers exactly its ground, where walls leave room.
+    const wet = Array.from(edge).filter((e) => e < FAR / 2).sort((a, b) => a - b);
+    const off = wet[Math.min(wet.length - 1, Math.round(area / (cell * cell)))]!;
+    for (let i = 0; i < N * N; i++) if (edge[i]! < FAR / 2) edge[i] = edge[i]! - Math.max(-0.6 * half, Math.min(0.6 * half, off));
     intoWalls(N, blocked, [edge, along, side]);
-    return { kind: 'crack', x0, z0, cell, n: N, edge, along, side, levels: empty, path };
+    return { kind: 'strip', x0, z0, cell, n: N, edge, along, side, levels: empty, path };
   }
   /* The splash. */
   const p = MAGE.shapes.splash;
@@ -385,9 +392,9 @@ function sample(s: FieldShape, g: Float32Array, x: number, z: number): number {
   return (g[k]! * (1 - a) + g[k + 1]! * a) * (1 - b) + (g[k + s.n]! * (1 - a) + g[k + s.n + 1]! * a) * b;
 }
 
-/** How much of itself a shape has reached at this age: the crack's length, or the splash's area, 0..1. */
+/** How much of itself a shape has reached at this age: the strip's length, or the splash's area, 0..1. */
 export function shapeGrown(kind: FieldShape['kind'], age: number): number {
-  const c = kind === 'crack' ? MAGE.shapes.crack : MAGE.shapes.splash;
+  const c = kind === 'strip' ? MAGE.shapes.strip : MAGE.shapes.splash;
   return Math.min(1, c.start + (1 - c.start) * Math.max(0, age / c.grow));
 }
 /** A splash's water level at this age. */
@@ -396,28 +403,50 @@ export function splashLevel(s: FieldShape, age: number): number {
   const i = Math.min(99, Math.floor(k));
   return s.levels[i]! + (s.levels[i + 1]! - s.levels[i]!) * (k - i);
 }
-/** Metres from the aim to a crack's further end. */
-export const crackReach = (s: FieldShape): number => Math.max(s.path[s.path.length - 1]!.s, -s.path[0]!.s);
+/** Metres from the aim to a strip's further end. */
+export const stripReach = (s: FieldShape): number => s.path[s.path.length - 1]!.s;
 
 /** The edge at a point: 0 or less is inside the field, more is outside it. */
 export function shapeEdge(s: FieldShape, x: number, z: number, age: number): number {
   const e = sample(s, s.edge, x, z);
   if (s.kind === 'splash') return e - splashLevel(s, age);
   if (e >= FAR / 2) return e;
-  // It opens both ways from the aim.
-  return Math.max(e, Math.abs(sample(s, s.along, x, z)) - shapeGrown('crack', age) * crackReach(s) - 0.001);
+  // It runs out from its start.
+  return Math.max(e, sample(s, s.along, x, z) - shapeGrown('strip', age) * stripReach(s) - 0.02);
 }
 
-/** How far a shape has got at this age, in the units of its own edge: a splash's water level, a crack's metres from the aim. */
-export const shapeCut = (s: FieldShape, age: number): number => (s.kind === 'splash' ? splashLevel(s, age) : shapeGrown('crack', age) * crackReach(s));
+/** How far a shape has got at this age, in the units of its own edge: a splash's water level, a strip's metres from the aim. */
+export const shapeCut = (s: FieldShape, age: number): number => (s.kind === 'splash' ? splashLevel(s, age) : shapeGrown('strip', age) * stripReach(s) + 0.02);
+
+/** The spot of a strip's middle line nearest a point (a splash's middle): what its ground pushes away from. */
+export function middleOf(s: FieldShape, x: number, z: number): { x: number; z: number } {
+  let best = s.path[0]!;
+  let bx = best.x;
+  let bz = best.z;
+  let d = Infinity;
+  for (let k = 0; k < s.path.length; k++) {
+    const a = s.path[Math.max(0, k - 1)]!;
+    best = s.path[k]!;
+    const ux = best.x - a.x;
+    const uz = best.z - a.z;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * ux + (z - a.z) * uz) / (ux * ux + uz * uz + 1e-9)));
+    const e = Math.hypot(x - a.x - ux * t, z - a.z - uz * t);
+    if (e < d) {
+      d = e;
+      bx = a.x + ux * t;
+      bz = a.z + uz * t;
+    }
+  }
+  return { x: bx, z: bz };
+}
 
 /**
  * Where a field lands when someone at (x, z) drops it at a spot: no further than
- * `range`, turned the way it was aimed (`facing` when that is underfoot), and,
- * when it has a shape, back out of a wall it was aimed into. The rules and the
- * drop preview both ask this.
+ * `range`, turned the way it was aimed (`facing` when that is underfoot), and
+ * back out of a wall it was aimed into. Pulled by (px, pz) from there, it is a
+ * strip that way, that long. The rules and the drop preview both ask this.
  */
-export function placeField(shaped: boolean, x: number, z: number, tx: number, tz: number, range: number, facing: number, solid: Solid): { x: number; z: number; yaw: number } {
+export function placeField(shaped: boolean, x: number, z: number, tx: number, tz: number, range: number, facing: number, solid: Solid, px = 0, pz = 0): { x: number; z: number; yaw: number; long: number } {
   let dx = tx - x;
   let dz = tz - z;
   const d = Math.hypot(dx, dz);
@@ -427,5 +456,8 @@ export function placeField(shaped: boolean, x: number, z: number, tx: number, tz
   }
   let k = 1;
   if (shaped) while (k > 0 && solid(x + dx * k, z + dz * k)) k = Math.max(0, k - 0.04);
-  return { x: x + dx * k, z: z + dz * k, yaw: d < 0.2 ? facing : Math.atan2(dx, dz) };
+  const pull = shaped ? Math.hypot(px, pz) : 0;
+  const c = MAGE.shapes.strip;
+  if (pull >= c.min) return { x: x + dx * k, z: z + dz * k, yaw: Math.atan2(px, pz), long: Math.round(Math.min(c.max, pull) / c.notch) * c.notch };
+  return { x: x + dx * k, z: z + dz * k, yaw: d < 0.2 ? facing : Math.atan2(dx, dz), long: 0 };
 }

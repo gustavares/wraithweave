@@ -554,6 +554,7 @@ function frame(now: number): void {
   marks.aim.x = input.aim.x;
   marks.aim.z = input.aim.z;
   marks.aim.drop = input.dropping >= 0 ? (loadout[input.dropping] ?? -1) : -1;
+  marks.aim.at = input.dropAt ?? undefined;
   areas.begin();
   marks.update(view, dt, elapsed, { x: mageX, z: mageZ }, areaShapes, h?.outline ?? 0);
   if (show) {

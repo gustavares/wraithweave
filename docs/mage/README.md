@@ -33,7 +33,7 @@ with a family set; the panel's Enemies list does the same), `?seed=`,
 | Dodge | Space (along your movement) | A (along the left stick) |
 | Staff hit (or swing the Arm weapon) | F | X |
 | Throw or hand the weapon | G (aim at the ally to hand it) | B (nearest ally along the aim) |
-| Drop field 1 / 2 / 3 | 1 / 2 / 3 at the cursor (6 m at most): hold shows its outline, release drops | D-pad ◀ ▲ ▶: tap 4 m, hold slides to 6 m, release drops |
+| Drop field 1 / 2 / 3 | 1 / 2 / 3 at the cursor (6 m at most): tap for a splash, hold and drag for a strip | D-pad ◀ ▲ ▶ along the aim (4 m, or as far as the right stick is pushed): tap for a splash, hold and push the right stick for a strip |
 | Turn the camera 90° | Z / C | right stick click |
 | Zoom | wheel, = / − | — |
 | Restart | Backspace | Back |
@@ -56,9 +56,14 @@ All from the decisions on the "Mage game so far" page:
   Every rule asks the outline (`inField`), and the client draws the same grid.
   The panel's Areas list (`?shapes=0`) goes back to circles to compare. A
   fixed shape per emotion (Rage a crack, Grief a pool) was tried and turned
-  down the same day: a shape is to be applied on purpose, how is open. The
-  crack stays in `shapes.ts` for that, made only by the tests. This arena has
-  no doorway: that case is only in `test/shapes.test.ts`.
+  down the same day: a shape is to be applied on purpose. This arena has no
+  doorway: that case is only in `test/shapes.test.ts`.
+- **Drag to stretch** (Gus, 2026-12-23): a tap drops the splash; held and
+  dragged, the same ground is pulled into a strip from where you pressed to
+  where you let go, up to 8 m long and thinner the longer it is. Its sides stay
+  uneven, it slides along walls, Fear pushes out of its side, and a zone cast
+  on it makes it longer and wider where it lies. A drag under 1 m or a press
+  under 0.15 s is a tap. Letting spells reshape a field is a later idea.
 - **Standing effects,** ally side and enemy side, for every field.
 - **Two-field order:** a Bolt or Orb carries the first field it crosses
   and lands as the second.
