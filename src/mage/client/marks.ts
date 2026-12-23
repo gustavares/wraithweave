@@ -101,21 +101,6 @@ class Ground {
     tmpC.set(color).multiplyScalar(strength);
     for (let i = 0; i < t.triN; i += 2) this.put(t.tris[i]!, y, t.tris[i + 1]!);
   }
-  line(d: DrawnShape, cut: number, y: number, color: number, strength: number, width = 0.13): void {
-    const t = trace(d, cut);
-    tmpC.set(color).multiplyScalar(strength);
-    for (let i = 0; i < t.lineN; i += 4) {
-      const ax = t.lines[i]!;
-      const az = t.lines[i + 1]!;
-      const bx = t.lines[i + 2]!;
-      const bz = t.lines[i + 3]!;
-      const l = Math.hypot(bx - ax, bz - az);
-      if (l < 1e-5) continue;
-      const nx = ((bz - az) / l) * width * 0.5;
-      const nz = (-(bx - ax) / l) * width * 0.5;
-      for (const [x, z, s] of [[ax, az, 1], [bx, bz, 1], [bx, bz, -1], [ax, az, 1], [bx, bz, -1], [ax, az, -1]] as const) this.put(x + nx * s, y, z + nz * s);
-    }
-  }
   end(): void {
     const g = this.mesh.geometry;
     g.setDrawRange(0, this.n / 3);
@@ -159,10 +144,18 @@ export class Marks {
     this.root.add(this.ground.mesh, this.discs.mesh, this.rings.mesh, this.arcs.mesh, this.chains);
   }
 
+  /** A field's ground with no line round it: it thins out over its last half metre, in the team's colour. */
+  private soft(d: DrawnShape, cut: number, color: number, team: number, strength: number): void {
+    this.ground.fill(d, cut * 1.06, 0.03, team, 0.07 * strength);
+    this.ground.fill(d, cut, 0.031, team, 0.08 * strength);
+    this.ground.fill(d, cut * 0.93, 0.032, color, 0.12 * strength);
+    this.ground.fill(d, cut * 0.85, 0.033, color, 0.1 * strength);
+  }
+
   /** A custom fx event from the sim. */
   event(type: string, data: unknown): void {
     const d = data as Record<string, number>;
-    if (type === 'ring') this.fx.push({ kind: 'ring', x: d.x!, z: d.z!, r: d.r!, yaw: 0, color: EMOTION_COLOR[d.emo ?? 0]!, t: 0, life: 0.45 });
+    if (type === 'ring' && !d.uneven) this.fx.push({ kind: 'ring', x: d.x!, z: d.z!, r: d.r!, yaw: 0, color: EMOTION_COLOR[d.emo ?? 0]!, t: 0, life: 0.45 });
     else if (type === 'swing') this.fx.push({ kind: 'arc', x: d.x!, z: d.z!, r: d.reach!, yaw: d.yaw!, color: EMOTION_COLOR[d.emo ?? 0]!, t: 0, life: 0.18 });
     else if (type === 'chain') this.lines.push({ ax: d.x!, az: d.z!, bx: d.tx!, bz: d.tz!, color: EMOTION_COLOR[d.emo ?? 0]!, t: 0 });
   }
@@ -178,7 +171,7 @@ export class Marks {
     if (a >= 0 && b >= 0) this.lines.push({ ax: view.x[a]!, az: view.z[a]!, bx: view.x[b]!, bz: view.z[b]!, color, t: 0 });
   }
 
-  update(view: RenderView, dt: number, elapsed: number, mage: { x: number; z: number }, shaped: boolean, outline: number): void {
+  update(view: RenderView, dt: number, elapsed: number, mage: { x: number; z: number }, shaped: boolean): void {
     this.ground.begin();
     this.discs.begin();
     this.rings.begin();
@@ -202,11 +195,7 @@ export class Marks {
         const breathe = 0.85 + 0.15 * Math.sin(elapsed * 2.4 + x);
         const d = this.areas.get(view, i);
         if (d) {
-          const cut = shapeCut(d.shape, viewAge(view, i));
-          this.ground.fill(d, cut, 0.03, EMOTION_COLOR[emo]!, 0.22 * fade * breathe);
-          this.ground.line(d, cut, 0.05, TEAM_COLOR[team]!, 0.9 * fade);
-          // The same timer: an inner outline that closes in.
-          if (!grave) this.ground.line(d, cut * (d.shape.kind === 'splash' ? 0.25 + 0.6 * life : life), 0.05, EMOTION_COLOR[emo]!, 0.45 * fade, 0.08);
+          this.soft(d, shapeCut(d.shape, viewAge(view, i)), EMOTION_COLOR[emo]!, TEAM_COLOR[team]!, fade * breathe);
           continue;
         }
         this.discs.add(x, 0.03, z, r, EMOTION_COLOR[emo]!, 0.22 * fade * breathe);
@@ -222,9 +211,7 @@ export class Marks {
         const pulse = 0.7 + 0.3 * Math.sin(elapsed * 9);
         const d = this.areas.get(view, i);
         if (d) {
-          const cut = shapeCut(d.shape, viewAge(view, i));
-          this.ground.fill(d, cut, 0.035, EMOTION_COLOR[emo]!, 0.18 * fade * pulse);
-          this.ground.line(d, cut, 0.055, puddle ? EMOTION_COLOR[MAGE.graveEmotion]! : TEAM_COLOR[team]!, 0.7 * fade);
+          this.soft(d, shapeCut(d.shape, viewAge(view, i)), EMOTION_COLOR[emo]!, puddle ? EMOTION_COLOR[MAGE.graveEmotion]! : TEAM_COLOR[team]!, 0.8 * fade * pulse);
           continue;
         }
         this.discs.add(x, 0.035, z, r, EMOTION_COLOR[emo]!, 0.18 * fade * pulse);
@@ -247,10 +234,16 @@ export class Marks {
       this.rings.add(mage.x, 0.04, mage.z, MAGE.fieldRange, 0xffffff, 0.08);
       this.rings.add(this.aim.x, 0.08, this.aim.z, 0.35, 0xffffff, 0.8);
       if (this.aim.drop >= 0) {
-        const at = this.areas.aim(mage.x, mage.z, this.aim.at?.x ?? this.aim.x, this.aim.at?.z ?? this.aim.z, 0, outline, shaped, this.aim.at?.px, this.aim.at?.pz);
+        // Where it starts and the way it is pushed; where it ends up is not yours to know.
+        const at = this.areas.aim(mage.x, mage.z, this.aim.at?.x ?? this.aim.x, this.aim.at?.z ?? this.aim.z, shaped, this.aim.at?.px, this.aim.at?.pz);
         const color = EMOTION_COLOR[this.aim.drop]!;
-        if (at.d) this.ground.line(at.d, shapeCut(at.d.shape, 1e3), 0.08, color, 0.6);
-        else this.rings.add(at.x, 0.08, at.z, MAGE.fieldRadius, color, 0.6);
+        this.discs.add(at.x, 0.06, at.z, 0.5, color, 0.5);
+        for (let k = 0; at.push > 0 && k < 5; k++) {
+          const u = (k / 5 + elapsed * 0.9) % 1;
+          const h = at.yaw + Math.sin(k * 2.4 + elapsed) * 0.3;
+          const l = u * (1 + 4 * at.push);
+          this.discs.add(at.x + Math.sin(h) * l, 0.06, at.z + Math.cos(h) * l, 0.16, color, 0.6 * (1 - u));
+        }
       }
     }
     for (let k = this.fx.length - 1; k >= 0; k--) {

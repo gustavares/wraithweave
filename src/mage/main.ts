@@ -79,8 +79,8 @@ function storedLoadout(): Emotion[] {
   return [...DEFAULT_LOADOUT];
 }
 let loadout = storedLoadout();
-/** Areas with a random, uneven outline, or perfect circles. */
-let areaShapes = params.get('shapes') !== '0';
+/** Areas that spread over uneven ground, or (?shapes=0) plain circles, for tests. */
+const areaShapes = params.get('shapes') !== '0';
 let casterFields = study ? params.get('caster') === '1' : params.get('caster') !== '0';
 /** Which enemies stand in the arena (?enemies=beasts|unquiet|demons|sorcerers|hunters|mix). */
 let enemies: EnemySet = (ENEMY_SETS as readonly string[]).includes(params.get('enemies') ?? '') ? (params.get('enemies') as EnemySet) : study ? 'mix' : 'training';
@@ -91,12 +91,6 @@ const host = new InlineHost<MageWorld>(MageFactory, seed);
 let seq = 0;
 function send(type: string, data: unknown): void {
   host.send({ seq: ++seq, clientTick: host.tick, type, data } as MageCommand);
-}
-function showShapes(on: boolean): void {
-  areaShapes = on;
-  send('shapes', { on });
-  const b = document.getElementById('areas');
-  if (b) b.textContent = on ? 'Areas: random outlines' : 'Areas: circles';
 }
 function startRun(): void {
   send('loadout', { fields: loadout });
@@ -338,7 +332,6 @@ const hud = new Hud(document.getElementById('hud')!, {
     casterFields = on;
     send('casterFields', { on });
   },
-  setShapes: showShapes,
   look,
   setLook: (id) => {
     setLook(id);
@@ -449,11 +442,6 @@ playButton?.addEventListener('click', () => {
   }
   playButton.blur();
 });
-const areasButton = document.getElementById('areas');
-areasButton?.addEventListener('click', () => {
-  showShapes(!areaShapes);
-  areasButton.blur();
-});
 document.getElementById('turn')?.addEventListener('click', () => rig.rotateBy(Math.PI / 2));
 
 /* ---------------------------------------------------------------- pace */
@@ -556,7 +544,7 @@ function frame(now: number): void {
   marks.aim.drop = input.dropping >= 0 ? (loadout[input.dropping] ?? -1) : -1;
   marks.aim.at = input.dropAt ?? undefined;
   areas.begin();
-  marks.update(view, dt, elapsed, { x: mageX, z: mageZ }, areaShapes, h?.outline ?? 0);
+  marks.update(view, dt, elapsed, { x: mageX, z: mageZ }, areaShapes);
   if (show) {
     const aim = demo.on ? demo.aim : marks.aim;
     show.update(view, h, dt, elapsed, { mageX, mageZ, viewX, viewZ, camX: rig.target.x, camZ: rig.target.z, aim });

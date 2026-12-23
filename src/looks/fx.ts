@@ -5,12 +5,12 @@
  *
  * How it stays readable in a fight: the floor under a field keeps its own
  * picture (a faint fill, never a solid disc); the EMOTION is the colour and the
- * moving pattern inside; the TEAM is the colour and the shape of the edge
- * (yours smooth, theirs thorned, nobody's dashed), standing a little off the
- * ground so it shows behind bodies. White-hot is kept for the instant of a hit.
+ * moving pattern inside; the TEAM is patches of its light caught along the
+ * uneven edge and wisps rising from it (no line round it: Gus, 2026-12-23).
+ * White-hot is kept for the instant of a hit.
  */
 import * as THREE from 'three';
-import { stripReach, trace, type DrawnShape, type FieldShapes } from '../mage/client/shapes.js';
+import type { DrawnShape, FieldShapes } from '../mage/client/shapes.js';
 import type { Style } from './styles.js';
 
 /** Emotions, index as EMO: main, hot and deep colours (sRGB). */
@@ -62,7 +62,7 @@ void main(){ int t=int(vT+.5); vec2 p=vP; float r=length(p),c=0.,k=1.; vec3 col=
 const DECAL_V = `
 attribute vec4 a0,a1,a2; varying vec2 vP,vW; varying vec4 vC,vD;
 void main(){ float c=cos(a2.y),s=sin(a2.y); vec2 q=position.xz*1.2; vP=q; vec2 k=vec2(q.x*c+q.y*s,-q.x*s+q.y*c)*a0.w; vC=a1; vD=a2; vec3 w=vec3(a0.x+k.x,a0.y,a0.z+k.y); vW=w.xz; gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }`;
-/** The team's edge, shared by fields and the rings under units: 0 smooth, 1 thorns, 2 dashes, 3 diamonds. */
+/** The team's edge on the rings under units: 0 smooth, 1 thorns, 2 dashes, 3 diamonds. */
 const EDGE = `
 float teamEdge(float r,float a,float w,float team,float n,float aa){ int t=int(team+.5); float u=a/6.2831853*n;
  if(t==1){ float f=abs(fract(u)-.5)*2.; float out_=1.+w*3.6*max(0.,1.-f*1.55); return smoothstep(aa,-aa,abs(r-1.)-w*.5)+smoothstep(aa,-aa,max(r-out_,1.-r))*.95; }
@@ -83,54 +83,48 @@ void main(){ int t=int(vD.x+.5); vec2 p=vP; float r=length(p),aa=max(fwidth(r),.
  if(o.a+o.r+o.g+o.b<.002) discard; gl_FragColor=o; }`;
 
 const FIELD_V = `
-attribute vec4 a0,a1,a2,a3,a4; varying vec2 vP; varying vec4 vC,vD; varying float vR; varying vec4 vS; varying vec2 vU; varying float vReach;
-void main(){ vec2 q=position.xz*1.22; vC=a1; vD=a2; vR=a0.w; vS=a3; vReach=a4.w; if(a2.w>.5) q=(a4.xy+position.xz*a4.z-a0.xz)/a0.w; vP=q; vU=(a0.xz+q*a0.w-a3.xy)*a3.z; gl_Position=projectionMatrix*viewMatrix*vec4(a0.x+q.x*a0.w,a0.y,a0.z+q.y*a0.w,1.); }`;
-// a1: emotion, team, life 0..1, fade · a2: seed (with a shape: metres round it), kind (0 field, 1 zone, 2 preview), age, 1 + the layer of its shape (0 a circle)
-// a3: the shape grid's corner, 1 over its side, how far it has got · a4: the square that holds it, a strip's length (0 a splash, -1 one still growing)
+attribute vec4 a0,a1,a2,a3,a4; varying vec2 vW,vU; varying vec4 vC,vD; varying float vR,vCut,vK;
+void main(){ vec2 q=position.xz*(a0.w+.9); if(a2.w>.5) q=a4.xy+position.xz*a4.z-a0.xz; vW=q; vC=a1; vD=a2; vR=a0.w; vCut=a3.w; vK=a3.z; vU=(a0.xz+q-a3.xy)*a3.z; gl_Position=projectionMatrix*viewMatrix*vec4(a0.x+q.x,a0.y,a0.z+q.y,1.); }`;
+// a1: emotion, team, fade, - · a2: seed, kind (0 field, 1 zone), age, 1 + the layer of its ground (0 a circle)
+// a3: the ground grid's corner, 1 over its side, how far it has got · a4: the square that holds it
+//
+// Nothing here draws a line round a field. Each emotion does to the floor what
+// it would do: scorches it, soaks it, creeps over it, and thins out unevenly
+// across the edge the rules use. Whose it is shows as patches of the team's
+// light drifting along that edge (and in the wisps that rise from it, show.ts).
 const FIELD_F = `
-uniform float time,toon,power; uniform vec3 M[7],H[7],D[7],T[4]; uniform highp sampler2DArray shapes,rims; varying vec2 vP; varying vec4 vC,vD; varying float vR; varying vec4 vS; varying vec2 vU; varying float vReach; ${NOISE} ${EDGE}
+uniform float time,toon,power; uniform vec3 M[7],H[7],D[7],T[4]; uniform highp sampler2DArray shapes; varying vec2 vW,vU; varying vec4 vC,vD; varying float vR,vCut,vK; ${NOISE}
 float vedge(vec2 p){ vec2 n=floor(p),f=fract(p),mr=vec2(0.); float md=8.; vec2 mg=vec2(0.); for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ vec2 g=vec2(i,j),r=g+h22(n+g)-f; float d=dot(r,r); if(d<md){ md=d; mr=r; mg=g; } } md=8.; for(int j=-2;j<=2;j++) for(int i=-2;i<=2;i++){ vec2 g=mg+vec2(i,j),r=g+h22(n+g)-f; if(dot(mr-r,mr-r)>1e-5) md=min(md,dot(.5*(mr+r),normalize(r-mr))); } return md; }
-void main(){ int e=int(vC.x+.5); float kind=vD.y,seed=vD.x*13.7,age=vD.z,t=time; vec2 p=vP; bool shp=vD.w>.5,strip=shp&&vReach>0.; float along=0.,side=0.,off=0.,ra,ea=0.;
- if(shp){ float l=vD.w-1.,h=1./64.; vec3 s=texture(shapes,vec3(vU,l)).rgb; vec3 q=texture(rims,vec3(vU,l)).rgb; ea=atan(q.y,q.x); ra=max(s.r/max(vS.w,.01),0.); along=s.g; side=s.b;
-  if(strip) off=vS.w<vReach-.01?max(s.r,s.g-vS.w):q.z; else { vec2 g=vec2(texture(shapes,vec3(vU+vec2(h,0.),l)).r-texture(shapes,vec3(vU-vec2(h,0.),l)).r,texture(shapes,vec3(vU+vec2(0.,h),l)).r-texture(shapes,vec3(vU-vec2(0.,h),l)).r)*vS.z*32.; off=vReach<-.5?(s.r-vS.w)/clamp(length(g),.35,4.):q.z; }
- } else { float grow=1.-pow(1.-clamp(age/.35,0.,1.),3.); p/=max(grow,.02); ra=length(p); }
- // r is 0 in the middle and 1 at the edge whatever the outline, in true widths near that edge; ea runs round the outline.
- float hw=strip?(sqrt(vReach*vReach+9.87*vR*vR)-vReach)/3.1416:1.; if(strip) ra=max(1.+off/hw,0.); float r=shp?max(mix(ra,1.+off/vR,smoothstep(.55,.9,ra)),0.):ra,a=atan(p.x,p.y),aa=max(fwidth(r),.004); if(r>1.24) discard;
- float in_=smoothstep(aa,-aa,r-1.); vec2 w=p*vR; float pat=0.,dark=.28,hot=0.;
- if(e==1&&strip){ float n=fb(w*1.6+seed),mouth=smoothstep(-.6,1.4,min(along,vReach-along)); float gap=side-(.03*mouth+.24*n*mouth*hw+.05*sin(t*2.6-along*1.6)); float d=vedge(w*1.5+seed+n*.6); float beat=.6+.4*sin(t*3.4-along*2.2+n*4.); float near=smoothstep(hw,.1,side);
-  hot=smoothstep(.07,-.05,gap)+smoothstep(.03,0.,d)*beat*near*.75; pat=smoothstep(.5,-.05,gap)*.75+smoothstep(.09,0.,d)*beat*(.3+.7*near)+smoothstep(.36,0.,d)*.14; dark=.8; }
- else if(e==1){ vec2 q=w*.95+seed; q+=(vec2(vn(q*1.7),vn(q*1.7+9.))-.5)*.7; float d=vedge(q); float beat=.55+.45*sin(t*3.2-r*4.+fb(q)*5.); pat=smoothstep(.075,.0,d)*beat+smoothstep(.34,0.,d)*.2; hot=smoothstep(.028,0.,d)*beat; dark=.72; }
- else if(e==2&&strip){ vec2 q=w*1.1+vec2(fb(w*.7+t*.12),fb(w*.7-t*.1+7.))*1.6; float n=fb(q+seed-t*.18),m=fb(q*2.1-seed+t*.12); pat=smoothstep(.46,.72,n)*.55+smoothstep(.58,.7,m)*.4; hot=smoothstep(.7,.82,m)*.16; dark=.8; }
- else if(e==2){ vec2 q=rot(1.5/(r+.28)+t*.55)*w; float n=fb(q*1.15+seed),m=fb(q*2.4-seed); pat=smoothstep(.5,.72,n)*.5+smoothstep(.61,.7,m)*.4; hot=smoothstep(.72,.82,m)*.14; dark=.82-.2*r; }
- else if(e==3){ for(int l=0;l<3;l++){ float fl=float(l); vec2 q=w*(.95+.25*fl)+seed+fl*4.3,i=floor(q); float h=h12(i+fl*7.),ph=fract(t*(.55+.2*h)+h*7.); vec2 c=fract(q)-.5-(h22(i+fl)-.5)*.35; float d=length(c); pat+=smoothstep(.05,.0,abs(d-ph*.46))*(1.-ph)*.8; hot+=smoothstep(.03,.0,abs(d-ph*.46))*(1.-ph)*(1.-ph)*.5; } pat+=.12*fb(w*.8+vec2(t*.1,0.)+seed); dark=.7; if(shp){ float n=fb(w*1.1+seed),s=sin(off*9.+t*1.5+n*5.); pat+=smoothstep(.55,1.,s)*.34*smoothstep(-1.5,-.1,off); hot+=smoothstep(.93,1.,s)*.25*smoothstep(-.9,-.1,off); } }
- else if(e==4){ float s=sin(a*7.+t*.35)*.5+.5,s2=sin(a*12.-t*.22+1.)*.5+.5; pat=(pow(s,5.)*.5+pow(s2,8.)*.35)*smoothstep(1.02,.12,r)+pow(max(1.-r,0.),2.)*.55; hot=pow(max(1.-r*1.7,0.),2.)*.6; dark=.3; }
- else if(e==5&&strip){ float g=min(1.,min(along+.4,vReach-along+.4)/1.2),n=fb(w*1.3+seed)-.5,o=t*.35; float v1=abs(side-hw*g*(.34+.3*sin(along*1.9-o)+.35*n)),v2=abs(side-hw*g*(.34-.3*sin(along*1.9-o)-.3*n)),v3=abs(side-hw*(.3+.5*fract(along*.8-o*.4)))+.12*step(.5,fract(along*.8-o*.4)); pat=smoothstep(.1,.03,v1)*.75+smoothstep(.08,.02,v2)*.6+smoothstep(.05,.01,v3)*.4; hot=smoothstep(.035,0.,v1)*.6; dark=.64; }
- else if(e==5){ float l=log(r+.06),s=abs(fract(a/6.2831853*4.+l*1.15-t*.13)-.5),b=abs(fract(a/6.2831853*4.-l*2.6+t*.13)-.5); float wd=.16*(1.-r*.55); pat=smoothstep(wd,wd*.35,s)*.7+smoothstep(.05,.0,b)*smoothstep(.34,.16,s)*.7; hot=smoothstep(.03,0.,s)*.6; pat*=smoothstep(.04,.3,r); dark=.64; }
- else if(e==6){ float s=sin(r*11.-t*1.25+.5*sin(a*3.+t*.3)); pat=pow(max(s,0.),3.)*.42+.1; hot=pow(max(s,0.),18.)*.3; dark=.42; }
- else { float n=fb(w*.9+vec2(t*.22,-t*.13)+seed); pat=smoothstep(.42,.75,n)*.5; dark=.2; }
- if(kind>.5&&kind<1.5){ float rr=abs(r-.8); float tick=step(.62,fract((a+t*.4)/6.2831853*18.)); float g=smoothstep(.012+aa,.0,rr)+smoothstep(.045,.03,rr)*tick*.8+smoothstep(.012+aa,0.,abs(r-.32))*.7; vec2 q=rot(-t*.3)*p; float tri=max(abs(q.x)*.866+q.y*.5,-q.y); g+=smoothstep(.01+aa,0.,abs(tri-.4))*.7; q=rot(3.14159)*q; tri=max(abs(q.x)*.866+q.y*.5,-q.y); g+=smoothstep(.01+aa,0.,abs(tri-.4))*.7; pat+=g*.55; hot+=g*.22; dark+=.1; }
- vec3 m=M[e]; float band=smoothstep(.66,1.,r)*(strip?0.:.3); float life=vC.z; float fade=vC.w;
- vec3 c; float al;
- if(toon>.5){ float q=step(.34,pat); c=mix(D[e]*1.4+m*.16,m*.8,q); c=mix(c,H[e]*1.05,step(.42,hot)); al=mix(.58,.92,q); c+=m*band*.8; c*=in_*al; al*=in_; }
- else { c=(m*(.05+pat*1.15+band)+H[e]*hot*1.4)*power*in_; al=clamp(dark,0.,.86)*in_*(.85+.15*r); if(strip) c*=mix(.12,1.,smoothstep(.98,.86,r)); }
- float wd=clamp(.075/vR,.016,.05)*(toon>.5?1.5:1.),n=floor((shp?vD.x/6.2831853:vR)*(vC.y>.5&&vC.y<1.5?13.:9.));
- float ed=teamEdge(r,(shp?ea:a)+3.14159,wd,vC.y,n,aa); float arc=step((shp?ea:a)/6.2831853+.5,life); ed*=mix(.3,1.,arc); if(kind>1.5){ ed*=.6; c*=.5; al*=.4; }
- vec3 tc=T[int(vC.y+.5)]; if(toon>.5){ float ink=smoothstep(wd*1.3+aa,wd*1.3-aa,abs(r-1.)); c=mix(c,vec3(.01,.004,.02),ink*.9); al=max(al,ink*.9); }
- c=mix(c,tc*(toon>.5?1.:.92),min(ed,1.)); al=mix(al,.9,min(ed,1.)); gl_FragColor=vec4(c,al)*fade*smoothstep(0.,.12,age); }`;
-const RIM_V = `
-attribute vec4 a0,a1,a2; varying vec3 vL; varying vec4 vC; varying float vR,vG;
-void main(){ float g=1.-pow(1.-clamp(a2.z/.35,0.,1.),3.); vL=position; vC=a1; vR=a0.w; vG=g; vec3 w=vec3(a0.x+position.x*a0.w*g,.02+position.y*.62,a0.z+position.z*a0.w*g); gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }`;
-const RIM_F = `
-uniform float time,toon,power; uniform vec3 M[7],T[4]; varying vec3 vL; varying vec4 vC; varying float vR,vG; ${NOISE}
-void main(){ float a=atan(vL.x,vL.z); float h=vL.y; int e=int(vC.x+.5); vec2 q=vec2(a*vR*1.6,h*1.2-time*(e==3||e==2?-.5:.6)); float n=vn(q*2.)*.6+vn(q*4.3)*.4; float g=(1.-h)*(1.-h); float k=g*(.35+.9*n); if(toon>.5) k=step(.42,k)*.45; vec3 c=mix(T[int(vC.y+.5)],M[e],.8)*k*.34*power; gl_FragColor=vec4(c*vC.w*vG,0.); }`;
-
-/** The same low wall of light round a shape: one upright piece for every bit of its outline. */
-const HEM_V = `
-attribute vec4 a0,a1; varying vec3 vL; varying vec4 vC;
-void main(){ vec2 q=mix(a0.xy,a0.zw,position.x+.5); vL=vec3(q,position.y+.5).xzy; vC=a1; gl_Position=projectionMatrix*viewMatrix*vec4(q.x,.02+vL.y*.62,q.y,1.); }`;
-const HEM_F = `
-uniform float time,toon,power; uniform vec3 M[7],T[4]; varying vec3 vL; varying vec4 vC; ${NOISE}
-void main(){ float h=vL.y; int e=int(vC.x+.5); vec2 q=vec2((vL.x-vL.z)*1.6,h*1.2-time*(e==3?-.5:.6)); float n=vn(q*2.)*.6+vn(q*4.3)*.4; float k=(1.-h)*(1.-h)*(.35+.9*n); if(toon>.5) k=step(.42,k)*.45; vec3 c=mix(T[int(vC.y+.5)],M[e],.8)*k*.34*power; gl_FragColor=vec4(c*vC.w,0.); }`;
+float ridge(vec2 p,float w){ return smoothstep(w,0.,abs(fb(p)-.5)); }
+float reach(vec2 u,float l){ return texture(shapes,vec3(u,l)).r; }
+void main(){ int e=int(vC.x+.5); float seed=vD.x*13.7,age=vD.z,t=time,fade=vC.z; vec2 w=vW; float off,deep;
+ // off: metres outside the edge, below 0 inside. deep: 0 where it started, 1 at the edge.
+ if(vD.w>.5){ float l=vD.w-1.,h=1.5/64.,v=reach(vU,l); vec2 g=vec2(reach(vU+vec2(h,0.),l)-reach(vU-vec2(h,0.),l),reach(vU+vec2(0.,h),l)-reach(vU-vec2(0.,h),l))*vK/(2.*h); off=(v-vCut)/clamp(length(g),.3,24.); deep=clamp(v/max(vCut,.01),0.,1.4); }
+ else { float r=vR*(1.-pow(1.-clamp(age/.35,0.,1.),3.)); off=length(w)-r; deep=length(w)/max(r,.01); }
+ if(off>1.) discard; off=max(off,-3.);
+ float big=fb(w*.85+seed)-.5,mid=fb(w*2.1-seed)-.5,fine=vn(w*11.+seed)-.5;
+ // Dying it goes patch by patch, thin parts first.
+ float gone=(1.-fade)*1.9; off+=gone*(.55+1.5*big+.6*mid)*step(.001,gone);
+ float ragged=off+big*.5+mid*.5+fine*.1;
+ float body=smoothstep(.1,-.3,ragged),stain=smoothstep(.62,-.45,off+big*.9+mid*.35),inside=smoothstep(.1,-.9,off+mid*.4);
+ // Still spreading, its front is the liveliest part.
+ float young=clamp(1.-age/1.7,0.,1.),front=exp(-ragged*ragged*14.)*young*smoothstep(.36,.6,fb(w*1.3-seed+t*.3));
+ float pat=0.,hot=0.,dark=.4,veil=body;
+ if(e==1){ vec2 q=w*.95+seed; q+=(vec2(vn(q*1.7),vn(q*1.7+9.))-.5)*.8; float d=vedge(q),heat=smoothstep(.3,.62,fb(w*.8+seed+vec2(t*.07,-t*.05))+.22*(1.-deep)),beat=.6+.4*sin(t*2.6+fb(q)*9.); float reachy=smoothstep(.34,-.25,ragged); pat=(smoothstep(.08,.0,d)*beat*(.25+heat)+smoothstep(.4,0.,d)*.3*heat)*reachy+heat*.12*body; hot=smoothstep(.032,0.,d)*beat*heat*reachy+front*.4*smoothstep(.35,.6,fb(w*4.+t*1.4)); pat+=front*.7; veil=1.; dark=.86; }
+ else if(e==2){ vec2 q=w*.95+vec2(fb(w*.6+t*.1),fb(w*.6-t*.09+7.))*1.8; float n=fb(q+seed-t*.13),m=fb(q*2.1-seed+t*.1); pat=smoothstep(.44,.72,n)*.5+smoothstep(.57,.7,m)*.35; hot=smoothstep(.69,.82,m)*.14; dark=.9; veil=smoothstep(.45,-.4,off+big*1.1+(m-.5)*.9); }
+ else if(e==3){ for(int l=0;l<3;l++){ float fl=float(l); vec2 q=w*(.95+.25*fl)+seed+fl*4.3,i=floor(q); float h=h12(i+fl*7.),ph=fract(t*(.55+.2*h)+h*7.); vec2 c=fract(q)-.5-(h22(i+fl)-.5)*.35; float d=length(c); pat+=smoothstep(.045,.0,abs(d-ph*.46))*(1.-ph)*(1.-ph)*.6; hot+=smoothstep(.025,.0,abs(d-ph*.46))*(1.-ph)*(1.-ph)*.3; }
+  vec2 q=w*1.5+vec2(t*.16,-t*.11)+seed; float sheen=ridge(q+vec2(fb(q*1.3+t*.1))*.9,.05); pat+=sheen*.3+.16; hot+=sheen*sheen*.14; float lap=exp(-pow((ragged+.1+.05*sin(t*1.3+big*20.))*8.,2.))*smoothstep(.42,.62,fb(w*1.3+seed+t*.05)); pat+=lap*.45; hot+=lap*.12; dark=.72; }
+ else if(e==4){ vec2 q=w*.9+seed; q+=vec2(fb(q*1.1+t*.09),fb(q*1.1-t*.08+5.))*1.1; float c1=ridge(q*1.3,.09),c2=ridge(q*1.7+13.-t*.05,.07),glow=smoothstep(.1,-1.5,off+big); pat=glow*.42+(c1*.45+c1*c2*.8)*(.35+glow); hot=c1*c2*.5+glow*glow*.16; dark=.22; veil=smoothstep(.55,-.55,off+big*.9); }
+ else if(e==5){ vec2 q=w*1.15+seed; q+=(vec2(fb(q*1.4),fb(q*1.4+11.))-.5)*1.6; float grow=smoothstep(.5,-.3,ragged),v1=ridge(q,.03)*grow,v2=ridge(q*2.1+7.,.035)*smoothstep(.15,-.4,ragged); float pulse=.65+.35*sin(t*1.7-deep*7.+big*9.); pat=v1*.95*pulse+v2*.42+smoothstep(.55,.75,fb(w*3.2+seed))*.16*body; hot=ridge(q,.012)*grow*pulse*.45; veil=1.; dark=.7; }
+ else if(e==6){ float n=fb(w*.7+vec2(t*.05,t*.03)+seed),s=sin(deep*9.-t*.9+big*7.)*.5+.5; pat=.16+smoothstep(.35,.75,n)*.34+pow(s,6.)*.2*smoothstep(.4,.6,fb(w*.8-seed)); hot=pow(s,24.)*.12+smoothstep(.72,.85,fb(w*2.6-seed+t*.03))*.15; dark=.5; veil=smoothstep(.45,-.5,off+big*1.1); }
+ else { float n=fb(w*.95+vec2(t*.24,-t*.15)+seed+fb(w*.7-t*.1)*1.4); pat=smoothstep(.36,.72,n)*.55+.1; hot=smoothstep(.68,.82,n)*.12; dark=.24; veil=smoothstep(.45,-.5,off+big*1.1); if(vD.y>.5){ float s=pow(sin(t*3.14159*1.)*.5+.5,3.); pat*=1.+s*.8; } }
+ if(e!=1&&e!=5) pat+=front*.4;
+ // Whose: the team's light caught in patches along the edge.
+ float mine=exp(-pow((ragged+.16)*4.6,2.))*smoothstep(.5,.68,fb(w*.75+seed*2.+vec2(t*.13,-t*.1)))*(vC.y>1.5&&vC.y<2.5?.35:1.);
+ vec3 m=M[e],tc=T[int(vC.y+.5)],c; float al;
+ if(toon>.5){ float b=step(.5,veil*(e==1||e==5?body:1.)),q=step(.34,pat); c=mix(D[e]*1.4+m*.16,m*.8,q); c=mix(c,H[e]*1.05,step(.42,hot)); al=mix(.62,.92,q)*b; float tm=step(.72,mine); c=mix(c,tc,tm); al=max(al,tm*.95); c*=al; }
+ else { c=(m*(.05*body+pat*1.15)+H[e]*hot*1.4)*power*veil+tc*mine*.55*power; al=clamp(dark,0.,.92)*stain*(e==4||e==0?1.:.55+.45*inside); }
+ gl_FragColor=vec4(c,al)*smoothstep(0.,.35,fade)*smoothstep(0.,.1,age); }`;
 
 const CRYSTAL_V = `
 attribute vec4 iCol; varying vec3 vN,vW; varying vec4 vC; varying float vY;
@@ -195,8 +189,6 @@ export class Fx {
   private readonly front: Batch;
   private readonly decals: Batch;
   private readonly fields: Batch;
-  private readonly rims: Batch;
-  private readonly hems: Batch;
   readonly crystals: THREE.InstancedMesh;
   private readonly crystalCol: THREE.InstancedBufferAttribute;
   private crystalN = 0;
@@ -207,7 +199,7 @@ export class Fx {
   private readonly lights: THREE.PointLight[] = [];
   private readonly wants: { x: number; y: number; z: number; c: THREE.Color; p: number; r: number; w: number }[] = [];
   private wantN = 0;
-  private readonly u = { time: { value: 0 }, toon: { value: 0 }, power: { value: 1 }, M: { value: EMO_MAIN }, H: { value: EMO_HOT }, D: { value: EMO_DEEP }, T: { value: TEAM_C }, shapes: { value: null as THREE.Texture | null }, rims: { value: null as THREE.Texture | null } };
+  private readonly u = { time: { value: 0 }, toon: { value: 0 }, power: { value: 1 }, M: { value: EMO_MAIN }, H: { value: EMO_HOT }, D: { value: EMO_DEEP }, T: { value: TEAM_C }, shapes: { value: null as THREE.Texture | null } };
   readonly rnd = mulberry(9);
   /** Where the camera looks: lights far from it are dropped first. */
   fx = 0;
@@ -215,7 +207,6 @@ export class Fx {
 
   constructor(readonly style: Style, lights = 10, areas: FieldShapes | null = null) {
     this.u.shapes.value = areas?.texture ?? null;
-    this.u.rims.value = areas?.rim ?? null;
     this.u.toon.value = style.toon ? 1 : 0;
     this.u.power.value = style.spell;
     if (style.toon) {
@@ -234,10 +225,6 @@ export class Fx {
     this.front = new Batch(quad, sprite, 2600, [4, 4, 4, 2], 10);
     this.fields = new Batch(ground, mat(FIELD_V, FIELD_F), 48, [4, 4, 4, 4, 4], 1);
     this.decals = new Batch(ground, mat(DECAL_V, DECAL_F, { side: THREE.DoubleSide }), 220, [4, 4, 4], 3);
-    const tube = new THREE.CylinderGeometry(1, 1, 1, 72, 1, true);
-    tube.translate(0, 0.5, 0);
-    this.rims = new Batch(tube, mat(RIM_V, RIM_F, { side: THREE.DoubleSide }), 48, [4, 4, 4], 6);
-    this.hems = new Batch(new THREE.PlaneGeometry(1, 1), mat(HEM_V, HEM_F, { side: THREE.DoubleSide }), 3000, [4, 4], 6);
     const g = new THREE.CylinderGeometry(0.34, 0.5, 0.62, 6, 1);
     g.translate(0, 0.31, 0);
     const tip = new THREE.ConeGeometry(0.34, 0.38, 6, 1);
@@ -248,7 +235,7 @@ export class Fx {
     this.crystals = new THREE.InstancedMesh(cg, new THREE.ShaderMaterial({ vertexShader: CRYSTAL_V, fragmentShader: CRYSTAL_F, uniforms: this.u, toneMapped: false }), 260);
     this.crystals.frustumCulled = false;
     this.crystals.castShadow = true;
-    this.root.add(this.back.mesh, this.front.mesh, this.fields.mesh, this.decals.mesh, this.rims.mesh, this.hems.mesh, this.crystals);
+    this.root.add(this.back.mesh, this.front.mesh, this.fields.mesh, this.decals.mesh, this.crystals);
     for (let i = 0; i < lights; i++) {
       const l = new THREE.PointLight(0xffffff, 0, 6, 1.6);
       this.lights.push(l);
@@ -280,35 +267,18 @@ export class Fx {
     b.data[1]!.set([c.r * p, c.g * p, c.b * p, a], i * 4);
     b.data[2]!.set([k, yaw, u, w], i * 4);
   }
-  /** kind 0 a field, 1 a zone, 2 where one would land. With a shape `d`, that far of it (`cut`) in place of the circle. */
-  field(x: number, z: number, r: number, emo: number, team: number, life: number, fade: number, seed: number, kind: number, age: number, d?: DrawnShape, cut = 0): void {
+  /** kind 0 a field, 1 a zone. With ground `d`, as far as it has spread (`cut`); without, a disc. */
+  field(x: number, z: number, r: number, emo: number, team: number, fade: number, seed: number, kind: number, age: number, d?: DrawnShape, cut = 0): void {
     const b = this.fields;
     if (b.n >= b.max) return;
     const i = b.n++;
-    const y = 0.022 + (i % 8) * 0.0015;
-    b.data[0]!.set([x, y, z, r], i * 4);
-    b.data[1]!.set([emo, team, life, fade], i * 4);
+    b.data[0]!.set([x, 0.022 + (i % 8) * 0.0015, z, r], i * 4);
+    b.data[1]!.set([emo, team, fade, 0], i * 4);
     b.data[2]!.set([seed, kind, age, d ? d.layer + 1 : 0], i * 4);
-    if (d) {
-      const s = d.shape;
-      b.data[2]![i * 4] = d.round;
-      b.data[3]!.set([s.x0, s.z0, 1 / (s.n * s.cell), cut], i * 4);
-      b.data[4]!.set([d.bx, d.bz, d.half, s.kind === 'strip' ? stripReach(s) : cut < s.levels[100]! ? -1 : 0], i * 4);
-    }
-    if (kind > 1.5) return;
-    if (d) {
-      const t = trace(d, cut), h = this.hems;
-      for (let k = 0; k < t.lineN && h.n < h.max; k += 4) {
-        const j = h.n++;
-        h.data[0]!.set(t.lines.subarray(k, k + 4), j * 4);
-        h.data[1]!.set([emo, team, life, fade], j * 4);
-      }
-      return;
-    }
-    const q = this.rims, j = q.n++;
-    q.data[0]!.set([x, y, z, r], j * 4);
-    q.data[1]!.set([emo, team, life, fade], j * 4);
-    q.data[2]!.set([seed, kind, age, 0], j * 4);
+    if (!d) return;
+    const s = d.shape;
+    b.data[3]!.set([s.x0, s.z0, 1 / (s.n * s.cell), cut], i * 4);
+    b.data[4]!.set([d.bx, d.bz, d.half, 0], i * 4);
   }
   crystal(m: THREE.Matrix4, c: THREE.Color, p: number, hot = 0): void {
     if (this.crystalN >= 260) return;
@@ -388,7 +358,7 @@ export class Fx {
   }
 
   end(): void {
-    this.back.flush(); this.front.flush(); this.decals.flush(); this.fields.flush(); this.rims.flush(); this.hems.flush();
+    this.back.flush(); this.front.flush(); this.decals.flush(); this.fields.flush();
     this.crystals.count = this.crystalN;
     this.crystals.visible = this.crystalN > 0;
     this.crystals.instanceMatrix.needsUpdate = true;

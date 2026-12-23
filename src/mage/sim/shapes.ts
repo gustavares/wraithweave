@@ -1,15 +1,15 @@
 /**
- * The ground a field covers. Gus, 2026-12-23: no area is a perfect circle. A
- * tap lands a splash with a random, uneven outline, a new one every time; held
- * and dragged, the same ground is pulled into a strip from where you pressed to
- * where you let go, thinner the longer it is. The room's walls stop both: a
- * splash runs round corners and through doorways, a strip slides along a wall.
+ * The ground a field covers. Gus, 2026-12-23: no perfect circles, no exact
+ * placement. You say where it starts and which way to push it; from there it
+ * spreads on its own, like fire over uneven ground, so it goes roughly that way
+ * and never quite as you meant. Fast ground pulls it out in tongues, slow
+ * ground holds it back, walls stop it and doorways let it through.
  *
- * A shape is a small grid of distances, made once when the field drops. It is a
- * pure function of what a snapshot carries (emotion, place, heading, size) and
- * the room, so the client makes the very same grid: the drop preview shows the
- * shape that will be there, and a field is drawn to the edge the rules use. Its
- * roughness comes from the ground itself, so it changes smoothly with the aim. `shapeEdge` is that edge: 0 or less is inside.
+ * A field is a small grid of when the spread reaches each spot, made once when
+ * it drops. It is a pure function of what a snapshot carries (place, heading,
+ * push, chance) and the room, so the client makes the very same grid and draws
+ * the ground the rules use. How far it has got is a level: `shapeEdge` is 0 or
+ * less where it has arrived.
  *
  * Pure: no Three, no DOM, no module-level mutable state.
  */
@@ -19,58 +19,55 @@ import { FIELD, MAGE } from './config.js';
 export type Solid = (x: number, z: number) => boolean;
 
 export interface FieldShape {
-  kind: 'strip' | 'splash';
   /** The grid's low corner, cell size and cells a side. Values sit at cell centres. */
   x0: number;
   z0: number;
   cell: number;
   n: number;
-  /** Strip: metres outside its edge (negative inside). Splash: how late the water gets there. */
+  /** When the spread gets there, in its own units (about metres of easy ground). */
   edge: Float32Array;
-  /** Strip: metres along it from where it starts. */
-  along: Float32Array;
-  /** Strip: metres from its middle line. */
-  side: Float32Array;
-  /** Splash: the water's level per area filled, in steps of a hundredth of its full area. */
+  /** The value of `edge` at its front, per hundredth of its full area covered. */
   levels: Float32Array;
-  /** Strip: its middle line (x, z, metres along from its start). Splash: where it was poured. */
-  path: { x: number; z: number; s: number }[];
+  /** Where it started. */
+  x: number;
+  z: number;
 }
 
 export interface ShapeSpec {
-  /** Metres it was pulled out to; 0 a splash. */
-  long?: number;
   x: number;
   z: number;
-  /** The way it was aimed (0 is +Z, as every yaw here). */
+  /** The way it was pushed (0 is +Z, as every yaw here). */
   yaw: number;
-  /** Which of the random outlines it has. */
+  /** How hard, 0..1: 0 is a tap, which spreads all round. */
+  push: number;
+  /** Its throw of the dice. */
   seed: number;
-  /** The radius of the circle whose area it covers. */
+  /** The radius of the circle whose area it covers, give or take. */
   radius: number;
-  /** Always there (a world object's): a calmer outline. */
+  /** Always there (a world object's): calmer, and exactly its size. */
   even?: boolean;
 }
 
 /** The shape of a field from its columns in the store or a snapshot; undefined when it is a circle. */
 export function shapeOfField(state: number, radius: number, x: number, z: number, yaw: number, solid: Solid): FieldShape | undefined {
   if (!(state & FIELD.SHAPED)) return undefined;
-  const { outline, long } = readYaw(yaw);
-  return makeShape({ x, z, yaw, seed: outline, long, radius, even: (state & FIELD.LASTING) !== 0 }, solid);
+  const { chance, push } = readYaw(yaw);
+  return makeShape({ x, z, yaw, seed: chance, push, radius, even: (state & FIELD.LASTING) !== 0 }, solid);
 }
 
 const TURN = Math.PI * 2;
-/** How many random outlines there are to draw from. */
-export const OUTLINES = 64;
+/** How many throws of the dice there are. */
+export const CHANCES = 128;
+/** Steps a push is counted in. */
+const NOTCHES = 16;
 /**
- * A field's yaw also says which random outline it has and how far it was pulled
- * out: both are whole turns on top of its heading. So a snapshot carries them
- * with no new column.
+ * A field's yaw also carries its chance and how hard it was pushed: both are
+ * whole turns on top of its heading, so a snapshot needs no new column.
  */
-export const outlineYaw = (yaw: number, outline: number, long = 0): number => Math.atan2(Math.sin(yaw), Math.cos(yaw)) * 0.998 + (outline + OUTLINES * Math.round(long / MAGE.shapes.strip.notch)) * TURN;
-export function readYaw(yaw: number): { outline: number; long: number } {
+export const fieldYaw = (yaw: number, chance: number, push = 0): number => Math.atan2(Math.sin(yaw), Math.cos(yaw)) * 0.998 + (chance + CHANCES * Math.round(push * NOTCHES)) * TURN;
+export function readYaw(yaw: number): { chance: number; push: number } {
   const n = Math.max(0, Math.round(yaw / TURN));
-  return { outline: n % OUTLINES, long: Math.floor(n / OUTLINES) * MAGE.shapes.strip.notch };
+  return { chance: n % CHANCES, push: Math.floor(n / CHANCES) / NOTCHES };
 }
 
 const FAR = 1e3;
@@ -199,185 +196,74 @@ function wallsOf(solid: Solid, x0: number, z0: number, cell: number, n: number):
   return b;
 }
 
-/** A strip's middle line: a slightly jagged walk to where it was pulled, sliding along what it meets. */
-function stripPath(q: ShapeSpec, solid: Solid, long: number): FieldShape['path'] {
-  const c = MAGE.shapes.strip;
-  const ex = q.x + Math.sin(q.yaw) * long;
-  const ez = q.z + Math.cos(q.yaw) * long;
-  const pts = [{ x: q.x, z: q.z, s: 0 }];
-  const steps = Math.max(1, Math.round(long / c.step));
-  const step = long / steps;
-  let x = q.x;
-  let z = q.z;
-  for (let i = 0; i < steps; i++) {
-    const left = Math.hypot(ex - x, ez - z);
-    if (left < step * 0.4) break;
-    // Each leg leans the other way by its own amount, and the last ones not at all, so it ends where you let go.
-    const lean = i > steps - 3 ? 0 : (i % 2 ? 1 : -1) * c.wander * (0.3 + 0.7 * hash(i, 7, q.seed));
-    const yaw = Math.atan2(ex - x, ez - z);
-    let found = false;
-    for (let k = 0; k < 13 && !found; k++) {
-      // Straight on first, then ever further to either side, up to straight along a wall it hits.
-      const h = yaw + lean + Math.ceil(k / 2) * 0.28 * ((k % 2 ? 1 : -1) * (lean < 0 ? -1 : 1));
-      const go = Math.min(step, left);
-      const nx = x + Math.sin(h) * go;
-      const nz = z + Math.cos(h) * go;
-      if (solid(nx, nz) || solid((x + nx) / 2, (z + nz) / 2) || solid(nx + Math.sin(h) * c.clear, nz + Math.cos(h) * c.clear)) continue;
-      x = nx;
-      z = nz;
-      found = true;
-    }
-    if (!found) break;
-    const p = pts[pts.length - 1]!;
-    pts.push({ x, z, s: p.s + Math.hypot(x - p.x, z - p.z) });
-  }
-  return pts;
+/** How easily the spread runs over a spot, about 0..1: broad patches with finer ones in them. */
+function ground(x: number, z: number, s: number): number {
+  return noise(x * 0.55, z * 0.55, s) * 0.5 + noise(x * 1.25 + 9, z * 1.25, s + 1) * 0.3 + noise(x * 2.7, z * 2.7 + 9, s + 2) * 0.2;
 }
 
 export function makeShape(q: ShapeSpec, solid: Solid): FieldShape {
-  const N = MAGE.shapes.grid;
+  const c = MAGE.shapes;
+  const N = c.grid;
+  const dice = (k: number): number => hash(k, 11, q.seed) * 2 - 1;
+  // What you asked for, and what you get: off to one side, more or less far, bending as it goes.
+  const push = q.push <= 0 ? 0 : Math.max(0.15, Math.min(1, q.push * (1 + c.fickle.force * dice(1))));
+  const heading = q.push > 0 ? q.yaw + c.fickle.turn * dice(2) : dice(3) * Math.PI;
+  const bend = c.fickle.bend * dice(4);
+  const size = q.even ? 1 : 1 + c.fickle.size * dice(5);
+  // A wind behind a fire: 0 spreads all round, near 1 runs almost only ahead.
+  const lean = q.even ? 0 : push > 0 ? c.lean.push[0] + (c.lean.push[1] - c.lean.push[0]) * push : c.lean.tap * hash(6, 11, q.seed);
+  const area = Math.PI * q.radius * q.radius * size;
   const scale = q.radius / MAGE.fieldRadius;
-  const area = Math.PI * q.radius * q.radius;
-  const empty = new Float32Array(0);
-  const path = q.long ? stripPath(q, solid, q.long) : [];
-  // Pulled straight into a wall there is nowhere to go: a splash after all.
-  if (path.length && path[path.length - 1]!.s >= 0.5) {
-    const c = MAGE.shapes.strip;
-    const long = path[path.length - 1]!.s;
-    // As much ground as the splash: with round ends, a strip this long is this wide (to a side).
-    const half = Math.min(q.radius, (Math.sqrt(long * long + Math.PI * area) - long) / Math.PI);
-    let lx = Infinity;
-    let hx = -Infinity;
-    let lz = Infinity;
-    let hz = -Infinity;
-    for (const p of path) {
-      lx = Math.min(lx, p.x);
-      hx = Math.max(hx, p.x);
-      lz = Math.min(lz, p.z);
-      hz = Math.max(hz, p.z);
-    }
-    const cell = Math.max(MAGE.shapes.cell, (Math.max(hx - lx, hz - lz) + 2 * half + 1.6) / N);
-    const x0 = (lx + hx) / 2 - (N * cell) / 2;
-    const z0 = (lz + hz) / 2 - (N * cell) / 2;
-    const blocked = wallsOf(solid, x0, z0, cell, N);
-    const side = new Float32Array(N * N).fill(FAR);
-    const along = new Float32Array(N * N);
-    const edge = new Float32Array(N * N).fill(FAR);
-    /** The nearest point of the middle line to a cell: [metres off it, metres along it]. */
-    const near = (x: number, z: number): [number, number] => {
-      let d = Math.hypot(x - path[0]!.x, z - path[0]!.z);
-      let s = path[0]!.s;
-      for (let k = 1; k < path.length; k++) {
-        const a = path[k - 1]!;
-        const b = path[k]!;
-        const ux = b.x - a.x;
-        const uz = b.z - a.z;
-        const t = Math.max(0, Math.min(1, ((x - a.x) * ux + (z - a.z) * uz) / (ux * ux + uz * uz)));
-        const e = Math.hypot(x - a.x - ux * t, z - a.z - uz * t);
-        if (e < d) {
-          d = e;
-          s = a.s + (b.s - a.s) * t;
-        }
-      }
-      return [d, s];
-    };
-    const cos = Math.cos(q.yaw);
-    const sin = Math.sin(q.yaw);
-    const start: number[] = [];
-    const from = new Int32Array(N * N);
-    const line = new Float32Array(N * N);
-    for (let i = 0; i < N * N; i++) {
-      if (blocked[i]) continue;
-      const [d, s] = near(x0 + ((i % N) + 0.5) * cell, z0 + (((i / N) | 0) + 0.5) * cell);
-      line[i] = d;
-      along[i] = s;
-      if (d < cell) {
-        side[i] = d;
-        from[i] = i;
-        start.push(i);
-      }
-    }
-    const flat = along.slice();
-    for (const i of flood(N, cell, blocked, side, start, () => 1, N * N, half * 1.7 + 1.2, from)) {
-      // With nothing in the way the plain distance is the exact one.
-      if (side[i]! < line[i]! * 1.08 + cell) side[i] = line[i]!;
-      else along[i] = flat[from[i]!]!;
-      const s = along[i]!;
-      // Never an even band: it swells and narrows along the way, and its edge is ragged.
-      const wide = half * (1 + c.swell * (noise(s * 0.7 + 20, 3, q.seed) - 0.5));
-      const u = x0 + ((i % N) + 0.5) * cell - q.x;
-      const v = z0 + (((i / N) | 0) + 0.5) * cell - q.z;
-      const rag = (noise((u * cos - v * sin) * 1.5 + 50, (u * sin + v * cos) * 1.5 + 50, q.seed) - 0.5) * c.rag * half;
-      edge[i] = side[i]! - wide + rag;
-    }
-    // Then let the edge out or in until it covers exactly its ground, where walls leave room.
-    const wet = Array.from(edge).filter((e) => e < FAR / 2).sort((a, b) => a - b);
-    const off = wet[Math.min(wet.length - 1, Math.round(area / (cell * cell)))]!;
-    for (let i = 0; i < N * N; i++) if (edge[i]! < FAR / 2) edge[i] = edge[i]! - Math.max(-0.6 * half, Math.min(0.6 * half, off));
-    intoWalls(N, blocked, [edge, along, side]);
-    return { kind: 'strip', x0, z0, cell, n: N, edge, along, side, levels: empty, path };
-  }
-  /* The splash. */
-  const p = MAGE.shapes.splash;
-  const cell = MAGE.shapes.cell * Math.max(1, scale);
-  const x0 = q.x - (N * cell) / 2;
-  const z0 = q.z - (N * cell) / 2;
+  const cell = c.cell * Math.max(1, scale);
+  const ahead = lean * q.radius * 1.5;
+  const x0 = q.x + Math.sin(heading) * ahead - (N * cell) / 2;
+  const z0 = q.z + Math.cos(heading) * ahead - (N * cell) / 2;
   const blocked = wallsOf(solid, x0, z0, cell, N);
   const edge = new Float32Array(N * N).fill(FAR);
-  const at = Math.floor((q.z - z0) / cell) * N + Math.floor((q.x - x0) / cell);
-  edge[at] = 0;
-  blocked[at] = 0;
-  // Arms of its own: how many, which way (turned with the aim), how long and how wide.
-  const reach = splashReach(q);
-  const cos = Math.cos(q.yaw);
-  const sin = Math.sin(q.yaw);
-  // The flood runs at each heading's own speed, so its front has the arms' outline until a wall says otherwise.
+  // It lands on a spot half a metre or so across, and goes from there.
+  const from: number[] = [];
+  const own = Math.floor((q.z - z0) / cell) * N + Math.floor((q.x - x0) / cell);
+  blocked[own] = 0;
+  for (let i = 0; i < N * N; i++)
+    if (i === own || (!blocked[i] && Math.hypot(x0 + ((i % N) + 0.5) * cell - q.x, z0 + (((i / N) | 0) + 0.5) * cell - q.z) < cell * 1.5)) {
+      edge[i] = 0;
+      from.push(i);
+    }
   const cells = area / (cell * cell);
+  const rough = q.even ? c.rough * 0.5 : c.rough;
+  // Each cell's own wind and ground, worked out the first time the front gets there.
+  const slow = new Float32Array(N * N);
+  const wx = new Float32Array(N * N);
+  const wz = new Float32Array(N * N);
   const order = flood(
     N,
     cell,
     blocked,
     edge,
-    [at],
-    (i) => {
-      const dx = x0 + ((i % N) + 0.5) * cell;
-      const dz = z0 + (((i / N) | 0) + 0.5) * cell;
-      // The ruffle turns and moves with the splash, so a preview is one steady outline.
-      const u = ((dx - q.x) * cos - (dz - q.z) * sin) / scale;
-      const v = ((dx - q.x) * sin + (dz - q.z) * cos) / scale;
-      return Math.exp((noise(u * p.rough + 50, v * p.rough + 50, q.seed) - 0.5) * p.wobble) / reach(Math.atan2(dx - q.x, dz - q.z));
+    from,
+    (i, dx, dz) => {
+      if (!slow[i]) {
+        const x = (x0 + ((i % N) + 0.5) * cell) / scale;
+        const z = (z0 + (((i / N) | 0) + 0.5) * cell) / scale;
+        const far = Math.hypot(x - q.x / scale, z - q.z / scale);
+        slow[i] = Math.exp((0.5 - ground(x, z, q.seed * 3)) * rough);
+        const h = heading + (bend * far) / 5 + (noise(x * 0.5 + 31, z * 0.5, q.seed) - 0.5) * c.fickle.wander;
+        wx[i] = Math.sin(h);
+        wz[i] = Math.cos(h);
+      }
+      const along = (dx * wx[i]! + dz * wz[i]!) / Math.hypot(dx, dz);
+      return (slow[i]! * (1 - lean * along)) / (1 - lean);
     },
-    Math.ceil(cells * 1.6),
+    Math.ceil(cells * 1.5),
     FAR
   );
   const levels = new Float32Array(101);
   for (let k = 0; k <= 100; k++) levels[k] = edge[order[Math.min(order.length - 1, Math.floor((cells * k) / 100))]!]!;
-  // Cells the flood stopped short of are simply dry, a step beyond the last wet one.
+  // Cells the spread stopped short of are a step beyond the last it reached.
   const last = edge[order[order.length - 1]!]!;
   for (let i = 0; i < N * N; i++) if (edge[i]! > last) edge[i] = last + 0.5;
   intoWalls(N, blocked, [edge]);
-  return { kind: 'splash', x0, z0, cell, n: N, edge, along: empty, side: empty, levels, path: [{ x: q.x, z: q.z, s: 0 }] };
-}
-
-/** How far a splash runs at each heading, 1 being its longest arm's scale: a low body with a few uneven arms. */
-function splashReach(q: ShapeSpec): (heading: number) => number {
-  const p = MAGE.shapes.splash;
-  const mild = q.even ? p.lasting : 1;
-  const n = p.arms[0] + Math.floor(hash(1, 1, q.seed) * (p.arms[1] - p.arms[0] + 1));
-  const arms: [number, number, number][] = [];
-  let h = q.yaw + hash(2, 1, q.seed) * Math.PI * 2;
-  for (let k = 0; k < n; k++) {
-    arms.push([h, mild * (p.long[0] + (p.long[1] - p.long[0]) * hash(3, k, q.seed)), p.wide[0] + (p.wide[1] - p.wide[0]) * hash(4, k, q.seed)]);
-    h += ((Math.PI * 2) / n) * (0.55 + 0.9 * hash(5, k, q.seed));
-  }
-  return (heading) => {
-    let r = 1;
-    for (const [at, long, wide] of arms) {
-      const d = Math.atan2(Math.sin(heading - at), Math.cos(heading - at)) / wide;
-      r += long * Math.exp(-d * d);
-    }
-    return r;
-  };
+  return { x0, z0, cell, n: N, edge, levels, x: q.x, z: q.z };
 }
 
 function sample(s: FieldShape, g: Float32Array, x: number, z: number): number {
@@ -392,61 +278,41 @@ function sample(s: FieldShape, g: Float32Array, x: number, z: number): number {
   return (g[k]! * (1 - a) + g[k + 1]! * a) * (1 - b) + (g[k + s.n]! * (1 - a) + g[k + s.n + 1]! * a) * b;
 }
 
-/** How much of itself a shape has reached at this age: the strip's length, or the splash's area, 0..1. */
-export function shapeGrown(kind: FieldShape['kind'], age: number): number {
-  const c = kind === 'strip' ? MAGE.shapes.strip : MAGE.shapes.splash;
-  return Math.min(1, c.start + (1 - c.start) * Math.max(0, age / c.grow));
+/** How much of its ground a field covers at this age, 0..1: a burst, then a creep that slows down. */
+export function shapeGrown(age: number): number {
+  const c = MAGE.shapes.grow;
+  const t = Math.max(0, Math.min(1, age / c.time));
+  return c.start + (1 - c.start) * (1 - (1 - t) ** c.ease);
 }
-/** A splash's water level at this age. */
-export function splashLevel(s: FieldShape, age: number): number {
-  const k = shapeGrown('splash', age) * 100;
+/** The front's level at this age, in the units of `edge`. */
+export function shapeCut(s: FieldShape, age: number): number {
+  const k = shapeGrown(age) * 100;
   const i = Math.min(99, Math.floor(k));
   return s.levels[i]! + (s.levels[i + 1]! - s.levels[i]!) * (k - i);
 }
-/** Metres from the aim to a strip's further end. */
-export const stripReach = (s: FieldShape): number => s.path[s.path.length - 1]!.s;
 
-/** The edge at a point: 0 or less is inside the field, more is outside it. */
-export function shapeEdge(s: FieldShape, x: number, z: number, age: number): number {
-  const e = sample(s, s.edge, x, z);
-  if (s.kind === 'splash') return e - splashLevel(s, age);
-  if (e >= FAR / 2) return e;
-  // It runs out from its start.
-  return Math.max(e, sample(s, s.along, x, z) - shapeGrown('strip', age) * stripReach(s) - 0.02);
-}
+/** 0 or less where the field has arrived. */
+export const shapeEdge = (s: FieldShape, x: number, z: number, age: number): number => sample(s, s.edge, x, z) - shapeCut(s, age);
 
-/** How far a shape has got at this age, in the units of its own edge: a splash's water level, a strip's metres from the aim. */
-export const shapeCut = (s: FieldShape, age: number): number => (s.kind === 'splash' ? splashLevel(s, age) : shapeGrown('strip', age) * stripReach(s) + 0.02);
-
-/** The spot of a strip's middle line nearest a point (a splash's middle): what its ground pushes away from. */
-export function middleOf(s: FieldShape, x: number, z: number): { x: number; z: number } {
-  let best = s.path[0]!;
-  let bx = best.x;
-  let bz = best.z;
-  let d = Infinity;
-  for (let k = 0; k < s.path.length; k++) {
-    const a = s.path[Math.max(0, k - 1)]!;
-    best = s.path[k]!;
-    const ux = best.x - a.x;
-    const uz = best.z - a.z;
-    const t = Math.max(0, Math.min(1, ((x - a.x) * ux + (z - a.z) * uz) / (ux * ux + uz * uz + 1e-9)));
-    const e = Math.hypot(x - a.x - ux * t, z - a.z - uz * t);
-    if (e < d) {
-      d = e;
-      bx = a.x + ux * t;
-      bz = a.z + uz * t;
-    }
+/** The nearest way out of a field from a spot in it, a unit vector: across its front, away from where it started. */
+export function wayOut(s: FieldShape, x: number, z: number): { x: number; z: number } {
+  const h = s.cell * 1.5;
+  let dx = sample(s, s.edge, x + h, z) - sample(s, s.edge, x - h, z);
+  let dz = sample(s, s.edge, x, z + h) - sample(s, s.edge, x, z - h);
+  if (!(Math.abs(dx) + Math.abs(dz) > 1e-4) || Math.abs(dx) + Math.abs(dz) > FAR / 2) {
+    dx = x - s.x;
+    dz = z - s.z;
   }
-  return { x: bx, z: bz };
+  const d = Math.hypot(dx, dz) || 1;
+  return { x: dx / d, z: dz / d };
 }
 
 /**
- * Where a field lands when someone at (x, z) drops it at a spot: no further than
- * `range`, turned the way it was aimed (`facing` when that is underfoot), and
- * back out of a wall it was aimed into. Pulled by (px, pz) from there, it is a
- * strip that way, that long. The rules and the drop preview both ask this.
+ * Where a field starts when someone at (x, z) drops it at a spot, and its push:
+ * no further than `range`, back out of a wall it was aimed into, pushed along
+ * (px, pz), harder the longer that is. The rules and the aim's hint both ask this.
  */
-export function placeField(shaped: boolean, x: number, z: number, tx: number, tz: number, range: number, facing: number, solid: Solid, px = 0, pz = 0): { x: number; z: number; yaw: number; long: number } {
+export function placeField(shaped: boolean, x: number, z: number, tx: number, tz: number, range: number, solid: Solid, px = 0, pz = 0): { x: number; z: number; yaw: number; push: number } {
   let dx = tx - x;
   let dz = tz - z;
   const d = Math.hypot(dx, dz);
@@ -457,7 +323,7 @@ export function placeField(shaped: boolean, x: number, z: number, tx: number, tz
   let k = 1;
   if (shaped) while (k > 0 && solid(x + dx * k, z + dz * k)) k = Math.max(0, k - 0.04);
   const pull = shaped ? Math.hypot(px, pz) : 0;
-  const c = MAGE.shapes.strip;
-  if (pull >= c.min) return { x: x + dx * k, z: z + dz * k, yaw: Math.atan2(px, pz), long: Math.round(Math.min(c.max, pull) / c.notch) * c.notch };
-  return { x: x + dx * k, z: z + dz * k, yaw: d < 0.2 ? facing : Math.atan2(dx, dz), long: 0 };
+  const c = MAGE.shapes.pull;
+  const push = pull >= c.min ? Math.max(1 / NOTCHES, Math.min(1, pull / c.max)) : 0;
+  return { x: x + dx * k, z: z + dz * k, yaw: push ? Math.atan2(px, pz) : Math.atan2(dx, dz), push };
 }

@@ -21,12 +21,14 @@ over a demo mage. Both pages run `src/mage/main.ts`.
 - A look draws through the engine's `PostPass` with no engine change, but uses
   shadows and 10 pooled point lights, past the phone budget in
   `gravemind-engine/docs/mobile-budget.md` (this is a PC and console game).
-- Fields: the emotion is the colour and moving pattern of the fill; the team is
-  the colour and shape of the edge (players smooth, enemies thorned, neutral
-  dashed). The bright part of the edge is the time left.
+- Fields have no outline (Gus, 2026-12-23: it "looks like HUD"). The emotion is
+  what it does to the floor: Rage scorches it, Grief soaks it, Envy creeps over
+  it, Fear, Hope and Calm lie on it as mist and light. Each thins out unevenly
+  across its edge, and goes patch by patch when its time is up (the seconds
+  are in the side panel). Whose it is shows as patches of the team's light
+  along the edge, and wisps of it that rise, round for yours and sharp for theirs.
 
-Fields and zones have uneven outlines. Each reaches the field shader as a layer
-of two textures made from the rules' own grid (`src/mage/client/shapes.ts`):
-how far it is to the edge, and how far round the edge for thorns, dashes and
-the life left. So the drawn edge is where the effect ends; the low wall of
-light and Plain's outline are traced from the same grid.
+The field shader reads the rules' own grid (`src/mage/client/shapes.ts`), one
+layer of a texture a field: when the spread gets to each spot. The rules' edge
+runs through the middle of the ragged one, so what you see is about half a
+metre soft, never a different place.

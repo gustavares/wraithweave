@@ -3,6 +3,7 @@
  * game's own drawing reads, and draws them with the rebuilt arena, the
  * sculpted figures and the effects of fx.ts. It decides nothing about the game.
  */
+import { shapeGrown } from '../mage/sim/shapes.js';
 import { FieldShapes, groundRadius, shapeCut, spotIn, viewAge, type DropAim } from '../mage/client/shapes.js';
 import * as THREE from 'three';
 import type { RenderView } from 'gravemind/core';
@@ -139,6 +140,9 @@ export class LookShow {
     if (type === 'cast') {
       this.mageEmo = e;
       for (const s of this.seen.values()) if (s === this.mageSeen) s.cast = 1;
+    } else if (type === 'ring' && d.uneven) {
+      // An uneven zone's own ground pulses (the field shader); no circle goes over it.
+      f.flash(d.x!, 0.8, d.z!, EMO_MAIN[e]!, 8, d.r! + 4, 0.35);
     } else if (type === 'ring') {
       f.mark(DC.shock, d.x!, d.z!, d.r! * 1.02, EMO_MAIN[e]!, 1.9, 0.4, 0.5);
       f.mark(DC.shock, d.x!, d.z!, d.r! * 0.72, EMO_HOT[e]!, 0.8, 0.1, 0.3);
@@ -210,9 +214,7 @@ export class LookShow {
     if (o.aim.on) {
       f.decal(DC.reticle, o.aim.x, 0.075, o.aim.z, 0.42, WHITE, toon ? 1 : 0.9, 0.5);
       if (o.aim.drop >= 0) {
-        f.decal(DC.range, o.mageX, 0.05, o.mageZ, MAGE.fieldRange, WHITE, 0.25, 0);
-        const at = this.areas.aim(o.mageX, o.mageZ, o.aim.at?.x ?? o.aim.x, o.aim.at?.z ?? o.aim.z, 0, hud?.outline ?? 0, hud?.shapes ?? true, o.aim.at?.px, o.aim.at?.pz);
-        f.field(at.x, at.z, MAGE.fieldRadius, o.aim.drop, TEAM.players, 1, 0.7, 1, 2, 1, at.d, at.d ? shapeCut(at.d.shape, 1e3) : 0);
+        this.hint(this.areas.aim(o.mageX, o.mageZ, o.aim.at?.x ?? o.aim.x, o.aim.at?.z ?? o.aim.z, hud?.shapes ?? true, o.aim.at?.px, o.aim.at?.pz), o.aim.drop, dt);
       }
     }
 
@@ -360,12 +362,12 @@ export class LookShow {
     let g = this.ground.get(id);
     if (!g) {
       this.ground.set(id, (g = { emo, x, z, r: R, age: grave ? 9 : 0, frame: 0, spots: [] }));
-      if (!grave) { f.mark(DC.shock, x, z, d ? R * 0.6 : R * 1.05, EMO_MAIN[emo]!, 2.4, 0.2, 0.45); f.flash(x, 0.8, z, EMO_MAIN[emo]!, 16, R + 3.5, 0.4); this.motes(emo, x, 0.2, z, 14, R * (d ? 0.5 : 0.9)); }
+      if (!grave) { if (!d) f.mark(DC.shock, x, z, R * 1.05, EMO_MAIN[emo]!, 2.4, 0.2, 0.45); f.flash(x, 0.8, z, EMO_MAIN[emo]!, 16, R + 3.5, 0.4); this.motes(emo, x, 0.2, z, 14, R * (d ? 0.5 : 0.9)); }
     }
     g.age += dt; g.frame = this.n;
-    const left = v.hp[i]!, life = v.maxHp[i]! > 0 ? left / v.maxHp[i]! : 1;
+    const left = v.hp[i]!;
     const fade = grave ? 1 : Math.min(1, left / (zone ? 0.5 : 0.9));
-    f.field(x, z, R, emo, team, grave ? 1 : life, fade, hash(id), zone && !puddle ? 1 : 0, g.age, d, d ? shapeCut(d.shape, age) : 0);
+    f.field(x, z, R, emo, team, fade, hash(id), zone && !puddle ? 1 : 0, d && !grave ? age : g.age, d, d ? shapeCut(d.shape, age) : 0);
     const area = (R * R) / 4, n = dt * area * fade;
     const at = (): [number, number] => { if (d) return spotIn(d, age, r); const q = r() * 6.283, w = Math.sqrt(r()) * R * 0.92; return [x + Math.cos(q) * w, z + Math.sin(q) * w]; };
     const few = (rate: number) => { const q = rate * n; return Math.floor(q) + (r() < q % 1 ? 1 : 0); };
@@ -373,7 +375,7 @@ export class LookShow {
       for (let k = few(15); k > 0; k--) { const [px, pz] = at(); this.motes(1, px, 0.08, pz, 1, 0.05); }
       for (let k = few(9); k > 0; k--) { const [px, pz] = at(); f.bit({ k: SP.flame, x: px, y: 0.24, z: pz, vy: 0.25, c: EMO_MAIN[1]!, p: 1.7, s0: 0.12 + r() * 0.08, s1: 0.34 + r() * 0.16, life: 0.45 + r() * 0.3 }); }
     } else if (emo === 2) {
-      for (let k = few(11); k > 0; k--) { const q = r() * 6.283, [px, pz] = d ? at() : [x + Math.cos(q) * R * 0.95, z + Math.sin(q) * R * 0.95]; f.bit({ k: SP.smoke, x: px, y: 0.12, z: pz, vy: 0.22 + r() * 0.35, c: C.copy(EMO_DEEP[2]!).lerp(EMO_MAIN[2]!, 0.16).clone(), p: 1.1, a: 0.42, s0: 0.25, s1: 0.6, life: 1.7, rot: r() * 6, tx: x, tz: z, spin: d?.shape.kind === 'strip' ? 0 : 1.5, pull: d?.shape.kind === 'strip' ? 0 : 0.75, back: true }); }
+      for (let k = few(11); k > 0; k--) { const q = r() * 6.283, [px, pz] = d ? at() : [x + Math.cos(q) * R * 0.95, z + Math.sin(q) * R * 0.95]; f.bit({ k: SP.smoke, x: px, y: 0.12, z: pz, vy: 0.22 + r() * 0.35, c: C.copy(EMO_DEEP[2]!).lerp(EMO_MAIN[2]!, 0.16).clone(), p: 1.1, a: 0.42, s0: 0.25, s1: 0.6, life: 1.7, rot: r() * 6, tx: x, tz: z, spin: d ? 0 : 1.5, pull: d ? 0 : 0.75, back: true }); }
     } else if (emo === 3) for (let k = few(34); k > 0; k--) { const [px, pz] = at(); this.motes(3, px, 0.1, pz, 1, 0.05); }
     else if (emo === 4) {
       for (let k = few(9); k > 0; k--) { const [px, pz] = at(); this.motes(4, px, 0.12, pz, 1, 0.05); }
@@ -382,11 +384,27 @@ export class LookShow {
     } else if (emo === 5) for (let k = few(9); k > 0; k--) { const [px, pz] = at(); this.motes(5, px, 0.1, pz, 1, 0.05); }
     else if (emo === 6) for (let k = few(4); k > 0; k--) { const [px, pz] = at(); this.motes(6, px, 0.15, pz, 1, 0.05); }
     else for (let k = few(12); k > 0; k--) { const [px, pz] = at(); this.motes(0, px, 0.1, pz, 1, 0.05); }
-    if (d?.shape.kind === 'strip') {
-      // A long thing lit from two places along it.
-      const p = d.shape.path, n1 = Math.floor(p.length * 0.25), n2 = Math.floor(p.length * 0.72);
-      for (const q of [p[n1]!, p[n2]!]) f.light(q.x, 0.9, q.z, EMO_MAIN[emo]!, 2.2 * fade, R + 2.6, 1.1);
-    } else f.light(x, 0.9, z, EMO_MAIN[emo]!, (emo === 2 || emo === 4 ? 2 : 3) * fade * Math.min(1, area), R + 3.2, 1.1);
+    // Whose it is: wisps in the team's colour that rise from its ground, round for yours, sharp for theirs.
+    if (team !== TEAM.neutral) for (let k = few(5); k > 0; k--) { const [px, pz] = at(); f.bit({ k: team === TEAM.players ? SP.dot : SP.glint, x: px, y: 0.1, z: pz, vy: 0.35 + r() * 0.5, vx: (r() - 0.5) * 0.4, vz: (r() - 0.5) * 0.4, c: TEAM_C[team]!, p: 2.2, s0: team === TEAM.players ? 0.09 : 0.16, s1: 0.03, life: 1 + r() * 0.8, vr: 2 }); }
+    // It is lit from the middle of its ground, on the way there while it spreads.
+    const go = d ? shapeGrown(age) : 0, lx = d ? x + (d.cx - x) * go : x, lz = d ? z + (d.cz - z) * go : z;
+    f.light(lx, 0.9, lz, EMO_MAIN[emo]!, (emo === 2 || emo === 4 ? 2 : 3) * fade * Math.min(1, area), R + 3.2, 1.1);
+  }
+
+  /**
+   * A drop held: something stirs where it will start, and drifts the way it is
+   * pushed. Where it ends up is not yours to know.
+   */
+  private hint(at: { x: number; z: number; yaw: number; push: number }, emo: number, dt: number): void {
+    const f = this.fx, r = f.rnd, c = EMO_MAIN[emo]!, beat = 0.8 + 0.2 * Math.sin(this.n * 0.13);
+    f.decal(DC.pool, at.x, 0.05, at.z, 1.1, c, 0.7 * beat, 0);
+    f.light(at.x, 0.6, at.z, c, 4 * beat, 3.5, 1.5);
+    const n = dt * (26 + 44 * at.push);
+    for (let k = Math.floor(n) + (r() < n % 1 ? 1 : 0); k > 0; k--) {
+      const q = r() * 6.283, w = Math.sqrt(r()) * 0.45, x = at.x + Math.cos(q) * w, z = at.z + Math.sin(q) * w;
+      const h = at.push > 0 ? at.yaw + (r() + r() - 1) * 0.6 : q, v = at.push > 0 ? (1.2 + 5 * at.push) * (0.5 + 0.7 * r()) : 0.5 + r() * 0.7;
+      f.bit({ k: SP.dot, x, y: 0.1 + r() * 0.15, z, vx: Math.sin(h) * v, vz: Math.cos(h) * v, vy: 0.15 + r() * 0.4, drag: 1.6, c: r() < 0.3 ? EMO_HOT[emo]! : c, p: 2.4, s0: 0.1, s1: 0.02, st: at.push > 0 ? 0.05 : 0, life: 0.5 + r() * 0.6 });
+    }
   }
 
   /** A wall spell: a row of standing shards, each emotion's own cut. */

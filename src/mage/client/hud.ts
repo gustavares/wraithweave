@@ -21,7 +21,6 @@ export interface HudDeps {
   /** The look showing at the start, and switching it. */
   look: LookId;
   setLook(id: LookId): void;
-  setShapes(on: boolean): void;
   restart(): void;
 }
 
@@ -40,7 +39,6 @@ export class Hud {
   private readonly help: HTMLElement;
   private readonly casterBox: HTMLInputElement;
   private readonly enemySelect: HTMLSelectElement;
-  private readonly shapeSelect: HTMLSelectElement;
   private readonly foes: HTMLElement;
   private last: MageHud | undefined;
   private pad = false;
@@ -63,7 +61,6 @@ export class Hud {
       <div id="mpanel">
         <h1>Mage test</h1>
         <label class="pick">Look <select id="mlook">${LOOKS.map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
-        <label class="pick">Areas <select id="mshapes"><option value="1">Random outlines</option><option value="0">Circles</option></select></label>
         <button id="mpick">Pick 3 fields</button>
         <label class="pick">Enemies <select id="menemies">${ENEMY_SETS.map((s) => `<option value="${s}">${ENEMY_SET_LABEL[s]}</option>`).join('')}</select></label>
         <button id="mrespawn">Spawn them again</button>
@@ -104,11 +101,6 @@ export class Hud {
     look.addEventListener('change', () => {
       deps.setLook(look.value as LookId);
       look.blur();
-    });
-    this.shapeSelect = $('mshapes') as HTMLSelectElement;
-    this.shapeSelect.addEventListener('change', () => {
-      deps.setShapes(this.shapeSelect.value === '1');
-      this.shapeSelect.blur();
     });
     $('mrespawn').addEventListener('click', () => deps.setEnemies(this.enemySelect.value as EnemySet));
     $('mrestart').addEventListener('click', () => deps.restart());
@@ -172,7 +164,7 @@ export class Hud {
       ['Space', 'dodge'],
       ['F', 'staff hit (or swing the Arm weapon)'],
       ['G', 'throw the weapon (aim at the ally to hand it)'],
-      ['1 / 2 / 3', 'tap: a random splash at the cursor (6 m at most). Hold and drag: pull it into a strip'],
+      ['1 / 2 / 3', 'tap: it spreads from the cursor (6 m at most). Hold and drag: push it that way'],
       ['Z / C', 'turn the camera'],
       ['wheel, = / −', 'zoom'],
       ['Backspace', 'restart']
@@ -186,7 +178,7 @@ export class Hud {
       ['X', 'staff hit (or swing the Arm weapon)'],
       ['Y', 'Arm'],
       ['B', 'throw the weapon (aim at the ally to hand it)'],
-      ['D-pad ◀ ▲ ▶', 'fields: tap for a splash. Hold and push the right stick: pull it into a strip'],
+      ['D-pad ◀ ▲ ▶', 'fields: tap and it spreads. Hold and tilt the right stick: push it that way'],
       ['right stick click', 'turn the camera'],
       ['Back', 'restart'],
       ['Start', 'this card']
@@ -223,7 +215,6 @@ export class Hud {
       (h.buffs.length ? `<div>${h.buffs.join(' · ')}</div>` : '');
     this.log.innerHTML = h.log.map((l, i) => `<div style="opacity:${1 - i * 0.13}">${l}</div>`).join('');
     if (this.casterBox.checked !== h.casterFields) this.casterBox.checked = h.casterFields;
-    if (this.shapeSelect.value !== (h.shapes ? '1' : '0') && document.activeElement !== this.shapeSelect) this.shapeSelect.value = h.shapes ? '1' : '0';
     if (this.enemySelect.value !== h.set && document.activeElement !== this.enemySelect) this.enemySelect.value = h.set;
     this.casterBox.parentElement!.hidden = h.set !== 'training';
     if (h.set === 'training') this.foes.innerHTML = '';

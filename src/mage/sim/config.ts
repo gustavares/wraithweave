@@ -172,31 +172,25 @@ export const MAGE = {
   padTapRange: 4,
   fieldDropCooldown: 0.35,
   /**
-   * The ground fields and zones cover (Gus, 2026-12-23: random outlines, never
-   * a perfect circle), each as much as the circle of its radius. Sizes are for
-   * a normal field; a bigger one scales up. See shapes.ts.
+   * How fields and zones spread over the ground (Gus, 2026-12-23: random, never
+   * a circle, pushed in a direction and not fully in your control). See shapes.ts.
    */
   shapes: {
-    /** Cells a side and metres a cell of the grid a shape is kept in. */
+    /** Cells a side and metres a cell of the grid a spread is kept in. */
     grid: 64,
     cell: 0.2,
-    /** How near a hunter must come to a shape's edge to erase it (a circle's 3 m from its centre is 1 m from its edge). */
+    /** How near a hunter must come to a field's ground to erase it (a circle's 3 m from its centre is 1 m from its edge). */
     eraseEdge: 1,
-    /**
-     * The strip a held drop is pulled into (Gus, 2026-12-23): a drag under `min`
-     * metres is still a splash, `max` is as long as it gets, counted in notches.
-     * It runs out in `grow` seconds from `start` of its length. Its middle walks
-     * in legs of `step` metres that lean up to `wander` radians, `clear` metres
-     * off a wall ahead; `swell` and `rag` keep its sides uneven.
-     */
-    strip: { min: 1, max: 8, notch: 0.25, start: 0.1, grow: 0.3, step: 0.6, wander: 0.4, clear: 0.3, swell: 0.7, rag: 0.9 },
-    /**
-     * The splash a tap lands: from `start` of its area to all of it in
-     * `grow` seconds. Its body has between arms[0] and arms[1] arms, each `long`
-     * times the body further and `wide` radians to a side; `lasting` calms those
-     * of a world object's. `rough` and `wobble` ruffle the whole outline.
-     */
-    splash: { start: 0.25, grow: 0.3, arms: [2, 6], long: [0.9, 4.5], wide: [0.1, 0.4], lasting: 0.6, rough: 1.3, wobble: 2.6 }
+    /** A drag of under `min` metres is a tap; one of `max` pushes as hard as it gets. */
+    pull: { min: 0.8, max: 5 },
+    /** How far a spread runs ahead rather than around: a tap up to `tap` some way of its own, a push from the first to the second. */
+    lean: { tap: 0.45, push: [0.65, 0.95] },
+    /** How far from what you asked: `turn` and `bend` radians to either side, `force` and `size` as shares, `wander` radians on the way. */
+    fickle: { turn: 0.35, bend: 0.45, force: 0.3, size: 0.15, wander: 1.4 },
+    /** How uneven the ground is to it. */
+    rough: 4,
+    /** It bursts over `start` of its ground, then spreads for `time` seconds, ever slower. */
+    grow: { start: 0.2, time: 1.4, ease: 2.4 }
   },
   /** The grave's neutral field (a world object: a permanent source; Grief is my pick for a grave). */
   graveRadius: 1.8,
@@ -379,4 +373,4 @@ export const MAGE = {
 
 /** Hash of MAGE: two sessions with the same hash were played on the same numbers. */
 export const MAGE_HASH = configHash(MAGE);
-export const MAGE_VERSION = '0.5.0';
+export const MAGE_VERSION = '0.6.0';

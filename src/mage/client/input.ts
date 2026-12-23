@@ -58,8 +58,8 @@ export class MageInput {
   /** Where you aim (world), and whether there is an aim yet. */
   readonly aim = { x: 0, z: 0, on: false };
   /**
-   * A drop being held: pressed at a spot, pulled from there. Let go at once it
-   * is a splash; pulled, it is a strip to where you let go. The preview shows it.
+   * A drop being held: it starts where you pressed. Let go at once it spreads
+   * all round; pulled, it is pushed that way, harder the further you pull.
    */
   private hold: { slot: number; code: string; button: number; t: number; x: number; z: number; px: number; pz: number } | null = null;
   /** The slot being held, or -1. */
@@ -346,7 +346,7 @@ export class MageInput {
     if (pressed(PAD.START)) this.deps.toggleHelp();
     // D-pad: pressed, the drop is set down along the aim (as far as the stick is
     // pushed, 4 m when it rests). Held, the aiming stick pulls it out from there:
-    // its direction the way, its push how far; at rest it is a splash again.
+    // its direction the way, its push how hard; at rest it is a tap again.
     for (const [btn, slot] of PAD_SLOTS) {
       if (!pressed(btn) || this.hold) continue;
       const p = at(mag > 0 ? Math.min(MAGE.fieldRange, this.padAim.dist) : MAGE.padTapRange);
@@ -356,7 +356,7 @@ export class MageInput {
       const h = this.hold;
       if (!released(h.button)) {
         h.t += dt;
-        const far = mag * MAGE.shapes.strip.max;
+        const far = mag * MAGE.shapes.pull.max;
         this.pull(this.padAim.dx * far, this.padAim.dz * far);
         this.aim.x = h.x + h.px;
         this.aim.z = h.z + h.pz;
