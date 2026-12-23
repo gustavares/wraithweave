@@ -14,6 +14,8 @@ class Rig {
   constructor(loadout: Emotion[] = [EMO.rage, EMO.fear, EMO.hope], seed = 1) {
     this.world = createMageWorld(seed, loadout);
     this.send('casterFields', { on: false });
+    // These are about emotions; test/shapes.test.ts is about outlines.
+    this.send('shapes', { on: false });
     this.world.state.casterBolt = 1e9;
     this.step(1);
   }

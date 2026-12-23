@@ -14,6 +14,8 @@ class Rig {
     this.world = createMageWorld(seed, loadout);
     // The enemy caster stays quiet unless a test wants it.
     this.send('casterFields', { on: false });
+    // These are about emotions; test/shapes.test.ts is about outlines.
+    this.send('shapes', { on: false });
     this.mute();
     this.step(1);
   }

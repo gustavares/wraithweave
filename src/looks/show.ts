@@ -3,8 +3,7 @@
  * game's own drawing reads, and draws them with the rebuilt arena, the
  * sculpted figures and the effects of fx.ts. It decides nothing about the game.
  */
-import { FieldShapes, shapeCut, spotIn, viewAge } from '../mage/client/shapes.js';
-import { shapeGrown } from '../mage/sim/shapes.js';
+import { FieldShapes, groundRadius, shapeCut, spotIn, viewAge } from '../mage/client/shapes.js';
 import * as THREE from 'three';
 import type { RenderView } from 'gravemind/core';
 import { EMOTION_COLOR, MA, MAGE, TEAM, UNIT, UNIT_ARCHES } from '../mage/sim/config.js';
@@ -43,7 +42,7 @@ export class LookShow {
   private mageEmo = 0;
 
   constructor(readonly style: Style, readonly shapes: ArenaShapes, kits: Kits, detail: THREE.Texture, graveAt: { x: number; z: number }, private readonly areas: FieldShapes, lights?: number) {
-    this.fx = new Fx(style, lights ?? (style.id === 'crypt' ? 14 : 10), areas.texture);
+    this.fx = new Fx(style, lights ?? (style.id === 'crypt' ? 14 : 10), areas);
     this.arena = new Arena3D(shapes, style, detail, graveAt);
     const c = (kit: FigureKit, kind: Kind, archs: readonly number[], max: number, o = {}, scale = 1) => {
       const crowd = new Crowd(kit, kind, style, max, { lift: style.lift, ...o });
@@ -212,9 +211,7 @@ export class LookShow {
       f.decal(DC.reticle, o.aim.x, 0.075, o.aim.z, 0.42, WHITE, toon ? 1 : 0.9, 0.5);
       if (o.aim.drop >= 0) {
         f.decal(DC.range, o.mageX, 0.05, o.mageZ, MAGE.fieldRange, WHITE, 0.25, 0);
-        const at = this.areas.aim(o.aim.drop, o.mageX, o.mageZ, o.aim.x, o.aim.z, 0, hud?.shapes ?? true);
-        // A pool shows both where it is poured and how far it will spread.
-        if (at.d?.shape.kind === 'pool') f.field(at.x, at.z, MAGE.fieldRadius, o.aim.drop, TEAM.players, 1, 0.7, 1, 2, 1, at.d, shapeCut(at.d.shape, 0));
+        const at = this.areas.aim(o.mageX, o.mageZ, o.aim.x, o.aim.z, 0, hud?.outline ?? 0, hud?.shapes ?? true);
         f.field(at.x, at.z, MAGE.fieldRadius, o.aim.drop, TEAM.players, 1, 0.7, 1, 2, 1, at.d, at.d ? shapeCut(at.d.shape, 1e3) : 0);
       }
     }
@@ -358,25 +355,25 @@ export class LookShow {
     const f = this.fx, r = f.rnd, a = v.arch[i]!, x = v.x[i]!, z = v.z[i]!, id = v.id[i]!, st = v.state[i]!, team = v.team[i]!, emo = st & 0x0f;
     const zone = a === MA.zone, puddle = zone && (st & 0x80) !== 0;
     const grave = !zone && team === TEAM.neutral && v.maxHp[i]! <= 1;
-    const R = zone ? (puddle ? MAGE.landGriefRadius : MAGE.zoneRadius) : grave ? MAGE.graveRadius : st & 0x10 ? MAGE.bigFieldRadius : MAGE.fieldRadius;
-    const d = zone ? undefined : this.areas.get(v, i), age = viewAge(v, i);
+    const R = groundRadius(v, i);
+    const d = this.areas.get(v, i), age = viewAge(v, i);
     let g = this.ground.get(id);
     if (!g) {
       this.ground.set(id, (g = { emo, x, z, r: R, age: grave ? 9 : 0, frame: 0 }));
-      if (!grave) { f.mark(DC.shock, x, z, d ? R * 0.6 : R * 1.05, EMO_MAIN[emo]!, 2.4, 0.2, 0.45); f.flash(x, 0.8, z, EMO_MAIN[emo]!, 16, R + 3.5, 0.4); this.motes(emo, x, 0.2, z, 14, R * 0.9); }
+      if (!grave) { f.mark(DC.shock, x, z, d ? R * 0.6 : R * 1.05, EMO_MAIN[emo]!, 2.4, 0.2, 0.45); f.flash(x, 0.8, z, EMO_MAIN[emo]!, 16, R + 3.5, 0.4); this.motes(emo, x, 0.2, z, 14, R * (d ? 0.5 : 0.9)); }
     }
     g.age += dt; g.frame = this.n;
     const left = v.hp[i]!, life = v.maxHp[i]! > 0 ? left / v.maxHp[i]! : 1;
     const fade = grave ? 1 : Math.min(1, left / (zone ? 0.5 : 0.9));
     f.field(x, z, R, emo, team, grave ? 1 : life, fade, hash(id), zone && !puddle ? 1 : 0, g.age, d, d ? shapeCut(d.shape, age) : 0);
-    const area = ((R * R) / 4) * (d?.shape.kind === 'pool' ? shapeGrown('pool', age) * MAGE.shapes.pool.full : 1), n = dt * area * fade;
+    const area = (R * R) / 4, n = dt * area * fade;
     const at = (): [number, number] => { if (d) return spotIn(d, age, r); const q = r() * 6.283, w = Math.sqrt(r()) * R * 0.92; return [x + Math.cos(q) * w, z + Math.sin(q) * w]; };
     const few = (rate: number) => { const q = rate * n; return Math.floor(q) + (r() < q % 1 ? 1 : 0); };
     if (emo === 1) {
       for (let k = few(15); k > 0; k--) { const [px, pz] = at(); this.motes(1, px, 0.08, pz, 1, 0.05); }
       for (let k = few(9); k > 0; k--) { const [px, pz] = at(); f.bit({ k: SP.flame, x: px, y: 0.24, z: pz, vy: 0.25, c: EMO_MAIN[1]!, p: 1.7, s0: 0.12 + r() * 0.08, s1: 0.34 + r() * 0.16, life: 0.45 + r() * 0.3 }); }
     } else if (emo === 2) {
-      for (let k = few(11); k > 0; k--) { const q = r() * 6.283; f.bit({ k: SP.smoke, x: x + Math.cos(q) * R * 0.95, y: 0.12, z: z + Math.sin(q) * R * 0.95, vy: 0.22 + r() * 0.35, c: C.copy(EMO_DEEP[2]!).lerp(EMO_MAIN[2]!, 0.16).clone(), p: 1.1, a: 0.42, s0: 0.25, s1: 0.6, life: 1.7, rot: r() * 6, tx: x, tz: z, spin: 1.5, pull: 0.75, back: true }); }
+      for (let k = few(11); k > 0; k--) { const q = r() * 6.283, [px, pz] = d ? at() : [x + Math.cos(q) * R * 0.95, z + Math.sin(q) * R * 0.95]; f.bit({ k: SP.smoke, x: px, y: 0.12, z: pz, vy: 0.22 + r() * 0.35, c: C.copy(EMO_DEEP[2]!).lerp(EMO_MAIN[2]!, 0.16).clone(), p: 1.1, a: 0.42, s0: 0.25, s1: 0.6, life: 1.7, rot: r() * 6, tx: x, tz: z, spin: 1.5, pull: 0.75, back: true }); }
     } else if (emo === 3) for (let k = few(34); k > 0; k--) { const [px, pz] = at(); this.motes(3, px, 0.1, pz, 1, 0.05); }
     else if (emo === 4) {
       for (let k = few(9); k > 0; k--) { const [px, pz] = at(); this.motes(4, px, 0.12, pz, 1, 0.05); }

@@ -25,7 +25,8 @@ over a demo mage. Both pages run `src/mage/main.ts`.
   the colour and shape of the edge (players smooth, enemies thorned, neutral
   dashed). The bright part of the edge is the time left.
 
-Fields with a shape of their own (Rage's crack, Grief's pool) reach the field
-shader as a layer of a texture made from the rules' own grid
-(`src/mage/client/shapes.ts`), so the drawn edge is where the effect ends; the
-low wall of light and Plain's outline are traced from the same grid.
+Fields and zones have uneven outlines. Each reaches the field shader as a layer
+of two textures made from the rules' own grid (`src/mage/client/shapes.ts`):
+how far it is to the edge, and how far round the edge for thorns, dashes and
+the life left. So the drawn edge is where the effect ends; the low wall of
+light and Plain's outline are traced from the same grid.

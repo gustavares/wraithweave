@@ -10,7 +10,7 @@
  * ground so it shows behind bodies. White-hot is kept for the instant of a hit.
  */
 import * as THREE from 'three';
-import { crackReach, trace, type DrawnShape } from '../mage/client/shapes.js';
+import { crackReach, trace, type DrawnShape, type FieldShapes } from '../mage/client/shapes.js';
 import type { Style } from './styles.js';
 
 /** Emotions, index as EMO: main, hot and deep colours (sRGB). */
@@ -85,17 +85,17 @@ void main(){ int t=int(vD.x+.5); vec2 p=vP; float r=length(p),aa=max(fwidth(r),.
 const FIELD_V = `
 attribute vec4 a0,a1,a2,a3,a4; varying vec2 vP; varying vec4 vC,vD; varying float vR; varying vec4 vS; varying vec2 vU; varying float vReach;
 void main(){ vec2 q=position.xz*1.22; vC=a1; vD=a2; vR=a0.w; vS=a3; vReach=a4.w; if(a2.w>.5) q=(a4.xy+position.xz*a4.z-a0.xz)/a0.w; vP=q; vU=(a0.xz+q*a0.w-a3.xy)*a3.z; gl_Position=projectionMatrix*viewMatrix*vec4(a0.x+q.x*a0.w,a0.y,a0.z+q.y*a0.w,1.); }`;
-// a1: emotion, team, life 0..1, fade · a2: seed (a crack's: the way it runs, end to end), kind (0 field, 1 zone, 2 preview), age, 1 + the layer of its shape (0 a circle)
-// a3: the shape grid's corner, 1 over its side, how far it has got · a4: the square that holds it, a crack's reach (0 a pool)
+// a1: emotion, team, life 0..1, fade · a2: seed (with a shape: metres round it), kind (0 field, 1 zone, 2 preview), age, 1 + the layer of its shape (0 a circle)
+// a3: the shape grid's corner, 1 over its side, how far it has got · a4: the square that holds it, a crack's reach (0 a splash, -1 one still growing)
 const FIELD_F = `
-uniform float time,toon,power; uniform vec3 M[7],H[7],D[7],T[4]; uniform highp sampler2DArray shapes; varying vec2 vP; varying vec4 vC,vD; varying float vR; varying vec4 vS; varying vec2 vU; varying float vReach; ${NOISE} ${EDGE}
+uniform float time,toon,power; uniform vec3 M[7],H[7],D[7],T[4]; uniform highp sampler2DArray shapes,rims; varying vec2 vP; varying vec4 vC,vD; varying float vR; varying vec4 vS; varying vec2 vU; varying float vReach; ${NOISE} ${EDGE}
 float vedge(vec2 p){ vec2 n=floor(p),f=fract(p),mr=vec2(0.); float md=8.; vec2 mg=vec2(0.); for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ vec2 g=vec2(i,j),r=g+h22(n+g)-f; float d=dot(r,r); if(d<md){ md=d; mr=r; mg=g; } } md=8.; for(int j=-2;j<=2;j++) for(int i=-2;i<=2;i++){ vec2 g=mg+vec2(i,j),r=g+h22(n+g)-f; if(dot(mr-r,mr-r)>1e-5) md=min(md,dot(.5*(mr+r),normalize(r-mr))); } return md; }
-void main(){ int e=int(vC.x+.5); float kind=vD.y,seed=vD.x*13.7,age=vD.z,t=time; vec2 p=vP; bool shp=vD.w>.5,crack=shp&&vReach>0.; float along=0.,side=0.,off=0.,ra;
- if(shp){ float l=vD.w-1.,h=1./64.; vec3 s=texture(shapes,vec3(vU,l)).rgb; ra=length(p); along=s.g; side=s.b;
-  if(crack) off=max(s.r,abs(s.g)-vS.w); else { vec2 g=vec2(texture(shapes,vec3(vU+vec2(h,0.),l)).r-texture(shapes,vec3(vU-vec2(h,0.),l)).r,texture(shapes,vec3(vU+vec2(0.,h),l)).r-texture(shapes,vec3(vU-vec2(0.,h),l)).r)*vS.z*32.; off=(s.r-vS.w)/clamp(length(g),.35,4.); }
+void main(){ int e=int(vC.x+.5); float kind=vD.y,seed=vD.x*13.7,age=vD.z,t=time; vec2 p=vP; bool shp=vD.w>.5,crack=shp&&vReach>0.; float along=0.,side=0.,off=0.,ra,ea=0.;
+ if(shp){ float l=vD.w-1.,h=1./64.; vec3 s=texture(shapes,vec3(vU,l)).rgb; vec3 q=texture(rims,vec3(vU,l)).rgb; ea=atan(q.y,q.x); ra=max(s.r/max(vS.w,.01),0.); along=s.g; side=s.b;
+  if(crack) off=max(s.r,abs(s.g)-vS.w); else { vec2 g=vec2(texture(shapes,vec3(vU+vec2(h,0.),l)).r-texture(shapes,vec3(vU-vec2(h,0.),l)).r,texture(shapes,vec3(vU+vec2(0.,h),l)).r-texture(shapes,vec3(vU-vec2(0.,h),l)).r)*vS.z*32.; off=vReach<-.5?(s.r-vS.w)/clamp(length(g),.35,4.):q.z; }
  } else { float grow=1.-pow(1.-clamp(age/.35,0.,1.),3.); p/=max(grow,.02); ra=length(p); }
- // r is 1 at the edge whatever the shape; a runs round it.
- float r=shp?max(1.+off/vR,0.):ra,a=crack?dot(p,vec2(sin(vD.x),cos(vD.x))):atan(p.x,p.y),aa=max(fwidth(r),.004); if(r>1.24) discard;
+ // r is 0 in the middle and 1 at the edge whatever the outline, in true widths near that edge; ea runs round the outline.
+ float r=shp?max(mix(ra,1.+off/vR,crack?1.:smoothstep(.55,.9,ra)),0.):ra,a=atan(p.x,p.y),aa=max(fwidth(r),.004); if(r>1.24) discard;
  float in_=smoothstep(aa,-aa,r-1.); vec2 w=p*vR; float pat=0.,dark=.28,hot=0.;
  if(e==1&&crack){ float n=fb(w*1.6+seed),mouth=smoothstep(vReach,vReach*.55,abs(along)); float gap=side-(.05+.2*n*mouth+.05*sin(t*2.6-abs(along)*1.6)); float d=vedge(w*1.5+seed+n*.6); float beat=.6+.4*sin(t*3.4-abs(along)*2.2+n*4.); float near=smoothstep(.95,.1,side);
   hot=smoothstep(.07,-.05,gap)+smoothstep(.03,0.,d)*beat*near*.75; pat=smoothstep(.5,-.05,gap)*.75+smoothstep(.09,0.,d)*beat*(.3+.7*near)+smoothstep(.36,0.,d)*.14; dark=.8; }
@@ -111,8 +111,8 @@ void main(){ int e=int(vC.x+.5); float kind=vD.y,seed=vD.x*13.7,age=vD.z,t=time;
  vec3 c; float al;
  if(toon>.5){ float q=step(.34,pat); c=mix(D[e]*1.4+m*.16,m*.8,q); c=mix(c,H[e]*1.05,step(.42,hot)); al=mix(.58,.92,q); c+=m*band*.8; c*=in_*al; al*=in_; }
  else { c=(m*(.05+pat*1.15+band)+H[e]*hot*1.4)*power*in_; al=clamp(dark,0.,.86)*in_*(.85+.15*r); if(crack) c*=mix(.12,1.,smoothstep(.98,.86,r)); }
- float wd=clamp(.075/vR,.016,.05)*(toon>.5?1.5:1.),n=vC.y>.5&&vC.y<1.5?floor(vR*(crack?10.:13.)):floor(vR*9.);
- float ed=teamEdge(r,a+3.14159,wd,vC.y,n,aa); float arc=crack?step(abs(along)/vReach,life):step(a/6.2831853+.5,life); ed*=mix(.3,1.,arc); if(kind>1.5){ ed*=.6; c*=.5; al*=.4; }
+ float wd=clamp(.075/vR,.016,.05)*(toon>.5?1.5:1.),n=floor((shp?vD.x/6.2831853:vR)*(vC.y>.5&&vC.y<1.5?13.:9.));
+ float ed=teamEdge(r,(shp?ea:a)+3.14159,wd,vC.y,n,aa); float arc=step((shp?ea:a)/6.2831853+.5,life); ed*=mix(.3,1.,arc); if(kind>1.5){ ed*=.6; c*=.5; al*=.4; }
  vec3 tc=T[int(vC.y+.5)]; if(toon>.5){ float ink=smoothstep(wd*1.3+aa,wd*1.3-aa,abs(r-1.)); c=mix(c,vec3(.01,.004,.02),ink*.9); al=max(al,ink*.9); }
  c=mix(c,tc*(toon>.5?1.:.92),min(ed,1.)); al=mix(al,.9,min(ed,1.)); gl_FragColor=vec4(c,al)*fade*smoothstep(0.,.12,age); }`;
 const RIM_V = `
@@ -205,14 +205,15 @@ export class Fx {
   private readonly lights: THREE.PointLight[] = [];
   private readonly wants: { x: number; y: number; z: number; c: THREE.Color; p: number; r: number; w: number }[] = [];
   private wantN = 0;
-  private readonly u = { time: { value: 0 }, toon: { value: 0 }, power: { value: 1 }, M: { value: EMO_MAIN }, H: { value: EMO_HOT }, D: { value: EMO_DEEP }, T: { value: TEAM_C }, shapes: { value: null as THREE.Texture | null } };
+  private readonly u = { time: { value: 0 }, toon: { value: 0 }, power: { value: 1 }, M: { value: EMO_MAIN }, H: { value: EMO_HOT }, D: { value: EMO_DEEP }, T: { value: TEAM_C }, shapes: { value: null as THREE.Texture | null }, rims: { value: null as THREE.Texture | null } };
   readonly rnd = mulberry(9);
   /** Where the camera looks: lights far from it are dropped first. */
   fx = 0;
   fz = 0;
 
-  constructor(readonly style: Style, lights = 10, shapes: THREE.Texture | null = null) {
-    this.u.shapes.value = shapes;
+  constructor(readonly style: Style, lights = 10, areas: FieldShapes | null = null) {
+    this.u.shapes.value = areas?.texture ?? null;
+    this.u.rims.value = areas?.rim ?? null;
     this.u.toon.value = style.toon ? 1 : 0;
     this.u.power.value = style.spell;
     if (style.toon) {
@@ -287,10 +288,10 @@ export class Fx {
     b.data[1]!.set([emo, team, life, fade], i * 4);
     b.data[2]!.set([seed, kind, age, d ? d.layer + 1 : 0], i * 4);
     if (d) {
-      const s = d.shape, p = s.path, e = p[p.length - 1]!;
-      if (s.kind === 'crack') b.data[2]![i * 4] = Math.atan2(e.x - p[0]!.x, e.z - p[0]!.z);
+      const s = d.shape;
+      b.data[2]![i * 4] = d.round;
       b.data[3]!.set([s.x0, s.z0, 1 / (s.n * s.cell), cut], i * 4);
-      b.data[4]!.set([d.bx, d.bz, d.half, s.kind === 'crack' ? crackReach(s) : 0], i * 4);
+      b.data[4]!.set([d.bx, d.bz, d.half, s.kind === 'crack' ? crackReach(s) : cut < s.levels[100]! ? -1 : 0], i * 4);
     }
     if (kind > 1.5) return;
     if (d) {

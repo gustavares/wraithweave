@@ -63,7 +63,7 @@ export class Hud {
       <div id="mpanel">
         <h1>Mage test</h1>
         <label class="pick">Look <select id="mlook">${LOOKS.map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
-        <label class="pick">Areas <select id="mshapes"><option value="1">Rage crack, Grief pool</option><option value="0">All circles</option></select></label>
+        <label class="pick">Areas <select id="mshapes"><option value="1">Random outlines</option><option value="0">Circles</option></select></label>
         <button id="mpick">Pick 3 fields</button>
         <label class="pick">Enemies <select id="menemies">${ENEMY_SETS.map((s) => `<option value="${s}">${ENEMY_SET_LABEL[s]}</option>`).join('')}</select></label>
         <button id="mrespawn">Spawn them again</button>

@@ -6,8 +6,8 @@
 import * as THREE from 'three';
 import type { RenderView } from 'gravemind/core';
 import { arenaTilemap } from '../sim/arena.js';
-import { FIELD, MAGE } from '../sim/config.js';
-import { crackReach, isShaped, placeField, shapeCut, shapeEdge, shapeOfField, type FieldShape } from '../sim/shapes.js';
+import { FIELD, MA, MAGE } from '../sim/config.js';
+import { crackReach, outlineYaw, placeField, shapeCut, shapeEdge, shapeOfField, type FieldShape } from '../sim/shapes.js';
 
 /** One outline: line pieces (x, z, x, z) and triangles (x, z) of the ground inside. */
 export interface Trace {
@@ -26,6 +26,8 @@ export interface DrawnShape {
   bx: number;
   bz: number;
   half: number;
+  /** Metres round its outline. */
+  round: number;
   used: number;
   trace: Trace;
 }
@@ -36,6 +38,8 @@ const N: number = MAGE.shapes.grid;
 export class FieldShapes {
   /** One layer a shape: its edge, metres along it, metres off its middle line. */
   readonly texture = new THREE.DataArrayTexture(new Uint16Array(N * N * 4 * LAYERS), N, N, LAYERS);
+  /** The same layers: how far round the outline the nearest bit of it is, as the cosine and sine of a turn (so it has no seam), and metres to it once it has stopped growing. */
+  readonly rim = new THREE.DataArrayTexture(new Uint16Array(N * N * 4 * LAYERS), N, N, LAYERS);
   private readonly map = arenaTilemap();
   private readonly solid = (x: number, z: number): boolean => this.map.solidAtWorld(x, z);
   private readonly byId = new Map<number, DrawnShape>();
@@ -44,10 +48,12 @@ export class FieldShapes {
   private aimed: { key: string; d: DrawnShape; x: number; z: number } | null = null;
 
   constructor() {
-    this.texture.format = THREE.RGBAFormat;
-    this.texture.type = THREE.HalfFloatType;
-    this.texture.magFilter = this.texture.minFilter = THREE.LinearFilter;
-    this.texture.needsUpdate = true;
+    for (const t of [this.texture, this.rim]) {
+      t.format = THREE.RGBAFormat;
+      t.type = THREE.HalfFloatType;
+      t.magFilter = t.minFilter = THREE.LinearFilter;
+      t.needsUpdate = true;
+    }
   }
 
   /** Once a frame, before the first `get`: lets go of shapes that are gone. */
@@ -60,15 +66,14 @@ export class FieldShapes {
       }
   }
 
-  /** The shape of a field in the view, or undefined when it is a circle. */
+  /** The shape of a field or zone in the view, or undefined when it is a circle. */
   get(v: RenderView, i: number): DrawnShape | undefined {
     const st = v.state[i]!;
     if (!(st & FIELD.SHAPED)) return undefined;
     const id = v.id[i]!;
     let d = this.byId.get(id);
     if (!d) {
-      const lasting = (st & FIELD.LASTING) !== 0;
-      const shape = shapeOfField(st, lasting ? MAGE.graveRadius : st & FIELD.BIG ? MAGE.bigFieldRadius : MAGE.fieldRadius, v.x[i]!, v.z[i]!, v.yaw[i]!, this.solid);
+      const shape = shapeOfField(st, groundRadius(v, i), v.x[i]!, v.z[i]!, v.yaw[i]!, this.solid);
       const layer = this.free.pop();
       if (!shape || layer === undefined) return undefined;
       d = this.lay(shape, layer);
@@ -79,14 +84,14 @@ export class FieldShapes {
   }
 
   /** Where a drop aimed there would land, and its shape when it has one. */
-  aim(emo: number, mx: number, mz: number, x: number, z: number, facing: number, shaped: boolean): { x: number; z: number; d?: DrawnShape } {
-    const p = placeField(emo, shaped, mx, mz, x, z, MAGE.fieldRange, facing, this.solid);
-    if (!shaped || !isShaped(emo)) return p;
-    const key = `${emo} ${p.x.toFixed(2)} ${p.z.toFixed(2)} ${p.yaw.toFixed(2)}`;
+  aim(mx: number, mz: number, x: number, z: number, facing: number, outline: number, shaped: boolean): { x: number; z: number; d?: DrawnShape } {
+    const p = placeField(shaped, mx, mz, x, z, MAGE.fieldRange, facing, this.solid);
+    if (!shaped) return p;
+    const key = `${outline} ${p.x.toFixed(2)} ${p.z.toFixed(2)} ${p.yaw.toFixed(2)}`;
     if (this.aimed?.key !== key) {
       const layer = this.aimed?.d.layer ?? this.free.pop();
       if (layer === undefined) return p;
-      const shape = shapeOfField(emo | FIELD.SHAPED, MAGE.fieldRadius, p.x, p.z, p.yaw, this.solid)!;
+      const shape = shapeOfField(FIELD.SHAPED, MAGE.fieldRadius, p.x, p.z, outlineYaw(p.yaw, outline), this.solid)!;
       this.aimed = { key, d: this.lay(shape, layer), x: p.x, z: p.z };
     }
     return this.aimed;
@@ -95,7 +100,7 @@ export class FieldShapes {
   private lay(s: FieldShape, layer: number): DrawnShape {
     const out = this.texture.image.data as Uint16Array;
     const base = layer * N * N * 4;
-    const most = s.kind === 'pool' ? s.levels[100]! : 0;
+    const most = s.kind === 'splash' ? s.levels[100]! : 0;
     let x0 = N;
     let x1 = 0;
     let z0 = N;
@@ -113,18 +118,85 @@ export class FieldShapes {
       z0 = Math.min(z0, (i / N) | 0);
       z1 = Math.max(z1, (i / N) | 0);
     }
-    this.texture.addLayerUpdate(layer);
-    this.texture.needsUpdate = true;
-    return {
+    const d: DrawnShape = {
       shape: s,
       layer,
       bx: s.x0 + ((x0 + x1 + 1) / 2) * s.cell,
       bz: s.z0 + ((z0 + z1 + 1) / 2) * s.cell,
       half: ((Math.max(x1 - x0, z1 - z0) + 1) / 2) * s.cell + 0.5,
+      round: 0,
       used: this.n,
       trace: { cut: -1, lines: new Float32Array(0), lineN: 0, tris: new Float32Array(0), triN: 0 }
     };
+    this.runRound(d);
+    for (const t of [this.texture, this.rim]) {
+      t.addLayerUpdate(layer);
+      t.needsUpdate = true;
+    }
+    return d;
   }
+
+  /** Lay how far round its outline each spot near the edge is, for thorns, dashes and the life left. */
+  private runRound(d: DrawnShape): void {
+    const s = d.shape;
+    const t = trace(d, shapeCut(s, 1e3));
+    const n = t.lineN / 4;
+    if (!n) return;
+    // Chain the pieces: each starts where another ends, to the last digit or nearly.
+    const key = (x: number, z: number): string => `${Math.round(x * 500)} ${Math.round(z * 500)}`;
+    const next = new Map<string, number>();
+    for (let k = 0; k < n; k++) next.set(key(t.lines[k * 4]!, t.lines[k * 4 + 1]!), k);
+    const at = new Float32Array(n).fill(-1);
+    const len = (k: number): number => Math.hypot(t.lines[k * 4 + 2]! - t.lines[k * 4]!, t.lines[k * 4 + 3]! - t.lines[k * 4 + 1]!);
+    let run = 0;
+    for (let k0 = 0; k0 < n; k0++) {
+      let k: number | undefined = k0;
+      while (k !== undefined && at[k]! < 0) {
+        at[k] = run;
+        run += len(k);
+        k = next.get(key(t.lines[k * 4 + 2]!, t.lines[k * 4 + 3]!));
+      }
+    }
+    d.round = run;
+    const out = this.rim.image.data as Uint16Array;
+    const base = d.layer * N * N * 4;
+    const cut = shapeCut(s, 1e3);
+    for (let i = 0; i < N * N; i++) {
+      // Only what lies near the edge is ever asked.
+      const e = s.edge[i]! - (s.kind === 'splash' ? cut : 0);
+      let turn = 0;
+      let off = 3;
+      if (e < 2.5 && e > -2.5) {
+        const x = s.x0 + ((i % N) + 0.5) * s.cell;
+        const z = s.z0 + (((i / N) | 0) + 0.5) * s.cell;
+        let best = 1e9;
+        for (let k = 0; k < n; k++) {
+          const ax = t.lines[k * 4]!;
+          const az = t.lines[k * 4 + 1]!;
+          const ux = t.lines[k * 4 + 2]! - ax;
+          const uz = t.lines[k * 4 + 3]! - az;
+          const u = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz + 1e-9)));
+          const q = (ax + ux * u - x) ** 2 + (az + uz * u - z) ** 2;
+          if (q < best) {
+            best = q;
+            turn = at[k]! + u * Math.sqrt(ux * ux + uz * uz);
+          }
+        }
+        off = Math.min(3, Math.sqrt(best));
+      }
+      const a = (turn / run) * Math.PI * 2;
+      out[base + i * 4] = THREE.DataUtils.toHalfFloat(Math.cos(a));
+      out[base + i * 4 + 1] = THREE.DataUtils.toHalfFloat(Math.sin(a));
+      out[base + i * 4 + 2] = THREE.DataUtils.toHalfFloat(e < 0 ? -off : off);
+    }
+  }
+}
+
+/** The radius of the circle whose ground a field or zone covers. */
+export function groundRadius(v: RenderView, i: number): number {
+  const st = v.state[i]!;
+  if (v.arch[i] === MA.zone) return st & 0x80 ? MAGE.landGriefRadius : MAGE.zoneRadius;
+  return st & FIELD.LASTING || v.maxHp[i]! <= 1 ? MAGE.graveRadius : st & FIELD.BIG ? MAGE.bigFieldRadius : MAGE.fieldRadius;
 }
 
 /** A field's age in the rules, from the view: for ever when it is always there. */
@@ -136,7 +208,7 @@ export function trace(d: DrawnShape, cut: number, t: Trace = d.trace): Trace {
   t.cut = cut;
   t.lineN = t.triN = 0;
   const s = d.shape;
-  const pool = s.kind === 'pool';
+  const pool = s.kind === 'splash';
   const at = (i: number): number => (pool ? s.edge[i]! - cut : Math.max(s.edge[i]!, Math.abs(s.along[i]!) - cut));
   const grow = (a: Float32Array, n: number): Float32Array => {
     if (n + 24 <= a.length) return a;

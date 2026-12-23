@@ -178,7 +178,7 @@ export class Marks {
     if (a >= 0 && b >= 0) this.lines.push({ ax: view.x[a]!, az: view.z[a]!, bx: view.x[b]!, bz: view.z[b]!, color, t: 0 });
   }
 
-  update(view: RenderView, dt: number, elapsed: number, mage: { x: number; z: number }, shaped: boolean): void {
+  update(view: RenderView, dt: number, elapsed: number, mage: { x: number; z: number }, shaped: boolean, outline: number): void {
     this.ground.begin();
     this.discs.begin();
     this.rings.begin();
@@ -206,7 +206,7 @@ export class Marks {
           this.ground.fill(d, cut, 0.03, EMOTION_COLOR[emo]!, 0.22 * fade * breathe);
           this.ground.line(d, cut, 0.05, TEAM_COLOR[team]!, 0.9 * fade);
           // The same timer: an inner outline that closes in.
-          if (!grave) this.ground.line(d, cut * (d.shape.kind === 'pool' ? 0.8 * life : life), 0.05, EMOTION_COLOR[emo]!, 0.45 * fade, 0.08);
+          if (!grave) this.ground.line(d, cut * (d.shape.kind === 'splash' ? 0.25 + 0.6 * life : life), 0.05, EMOTION_COLOR[emo]!, 0.45 * fade, 0.08);
           continue;
         }
         this.discs.add(x, 0.03, z, r, EMOTION_COLOR[emo]!, 0.22 * fade * breathe);
@@ -220,6 +220,13 @@ export class Marks {
         const r = puddle ? MAGE.landGriefRadius : MAGE.zoneRadius;
         const fade = Math.min(1, view.hp[i]! / 0.6);
         const pulse = 0.7 + 0.3 * Math.sin(elapsed * 9);
+        const d = this.areas.get(view, i);
+        if (d) {
+          const cut = shapeCut(d.shape, viewAge(view, i));
+          this.ground.fill(d, cut, 0.035, EMOTION_COLOR[emo]!, 0.18 * fade * pulse);
+          this.ground.line(d, cut, 0.055, puddle ? EMOTION_COLOR[MAGE.graveEmotion]! : TEAM_COLOR[team]!, 0.7 * fade);
+          continue;
+        }
         this.discs.add(x, 0.035, z, r, EMOTION_COLOR[emo]!, 0.18 * fade * pulse);
         this.rings.add(x, 0.055, z, r, puddle ? EMOTION_COLOR[MAGE.graveEmotion]! : TEAM_COLOR[team]!, 0.7 * fade);
       } else if (UNIT_ARCHES.includes(a)) {
@@ -240,13 +247,10 @@ export class Marks {
       this.rings.add(mage.x, 0.04, mage.z, MAGE.fieldRange, 0xffffff, 0.08);
       this.rings.add(this.aim.x, 0.08, this.aim.z, 0.35, 0xffffff, 0.8);
       if (this.aim.drop >= 0) {
-        const at = this.areas.aim(this.aim.drop, mage.x, mage.z, this.aim.x, this.aim.z, 0, shaped);
+        const at = this.areas.aim(mage.x, mage.z, this.aim.x, this.aim.z, 0, outline, shaped);
         const color = EMOTION_COLOR[this.aim.drop]!;
-        if (at.d) {
-          // A pool shows both where it is poured and how far it will spread.
-          if (at.d.shape.kind === 'pool') this.ground.line(at.d, shapeCut(at.d.shape, 0), 0.08, color, 0.6);
-          this.ground.line(at.d, shapeCut(at.d.shape, 1e3), 0.08, color, 0.6);
-        } else this.rings.add(at.x, 0.08, at.z, MAGE.fieldRadius, color, 0.6);
+        if (at.d) this.ground.line(at.d, shapeCut(at.d.shape, 1e3), 0.08, color, 0.6);
+        else this.rings.add(at.x, 0.08, at.z, MAGE.fieldRadius, color, 0.6);
       }
     }
     for (let k = this.fx.length - 1; k >= 0; k--) {

@@ -1,9 +1,9 @@
 /**
- * The ground a field covers when it is not a circle (Gus, 2026-12-23): Rage is
- * a long crack, Grief a spreading pool. The emotion sets the shape, the aim
- * turns it, and the room's walls stop it: the crack slides along a wall it
- * meets, the pool flows round corners and through doorways, and because it
- * holds the same amount of water it runs further where the room is narrow.
+ * The ground a field covers. Gus, 2026-12-23: no area is a perfect circle. A
+ * field lands as a splash with a random, uneven outline, a new one every time,
+ * and a shape such as a crack is something the player gives it on purpose (how
+ * is still open, so only the tests make one). The room's walls stop both: a
+ * splash runs round corners and through doorways, a crack slides along a wall.
  *
  * A shape is a small grid of distances, made once when the field drops. It is a
  * pure function of what a snapshot carries (emotion, place, heading, size) and
@@ -13,52 +13,59 @@
  *
  * Pure: no Three, no DOM, no module-level mutable state.
  */
-import { EMO, FIELD, MAGE, type Emotion } from './config.js';
+import { FIELD, MAGE } from './config.js';
 
 /** Solid ground test at a point (walls, the void, gaps). */
 export type Solid = (x: number, z: number) => boolean;
 
 export interface FieldShape {
-  kind: 'crack' | 'pool';
+  kind: 'crack' | 'splash';
   /** The grid's low corner, cell size and cells a side. Values sit at cell centres. */
   x0: number;
   z0: number;
   cell: number;
   n: number;
-  /** Crack: metres outside its edge (negative inside). Pool: how late the water gets there. */
+  /** Crack: metres outside its edge (negative inside). Splash: how late the water gets there. */
   edge: Float32Array;
   /** Crack: metres along it from where it was aimed, behind that negative. */
   along: Float32Array;
   /** Crack: metres from its middle line. */
   side: Float32Array;
-  /** Pool: the water's level per area filled, in steps of a hundredth of its full area. */
+  /** Splash: the water's level per area filled, in steps of a hundredth of its full area. */
   levels: Float32Array;
-  /** Crack: its middle line (x, z, metres along from where it was aimed). Pool: where it was poured. */
+  /** Crack: its middle line (x, z, metres along from where it was aimed). Splash: where it was poured. */
   path: { x: number; z: number; s: number }[];
 }
 
 export interface ShapeSpec {
-  emo: Emotion;
+  /** Pulled into a crack; without it, a splash. */
+  crack?: boolean;
   x: number;
   z: number;
   /** The way it was aimed (0 is +Z, as every yaw here). */
   yaw: number;
+  /** Which of the random outlines it has. */
+  seed: number;
   /** The radius of the circle whose area it covers. */
   radius: number;
-  /** No way was aimed (a world object's): the pool spreads evenly. */
+  /** Always there (a world object's): a calmer outline. */
   even?: boolean;
 }
 
 /** The shape of a field from its columns in the store or a snapshot; undefined when it is a circle. */
 export function shapeOfField(state: number, radius: number, x: number, z: number, yaw: number, solid: Solid): FieldShape | undefined {
   if (!(state & FIELD.SHAPED)) return undefined;
-  const even = (state & FIELD.LASTING) !== 0;
-  // One that is always there has done its spreading: it covers its circle's ground, no more.
-  return makeShape({ emo: (state & 0x0f) as Emotion, x, z, yaw, radius: even ? radius / Math.sqrt(MAGE.shapes.pool.full) : radius, even }, solid);
+  return makeShape({ x, z, yaw, seed: Math.round(yaw / TURN), radius, even: (state & FIELD.LASTING) !== 0 }, solid);
 }
 
-/** Which emotions have a shape of their own; the others are circles for now. */
-export const isShaped = (emo: number): boolean => emo === EMO.rage || emo === EMO.grief;
+const TURN = Math.PI * 2;
+/**
+ * A field's yaw also says which random outline it has: that many whole turns on
+ * top of its heading. So every outline is in the snapshot with no new column.
+ */
+export const outlineYaw = (yaw: number, outline: number): number => Math.atan2(Math.sin(yaw), Math.cos(yaw)) * 0.9999 + outline * TURN;
+/** How many outlines there are to draw from. */
+export const OUTLINES = 200;
 
 const FAR = 1e3;
 
@@ -233,7 +240,7 @@ export function makeShape(q: ShapeSpec, solid: Solid): FieldShape {
   const scale = q.radius / MAGE.fieldRadius;
   const area = Math.PI * q.radius * q.radius;
   const empty = new Float32Array(0);
-  if (q.emo === EMO.rage) {
+  if (q.crack) {
     const c = MAGE.shapes.crack;
     const length = c.length * scale;
     const half = c.half * scale;
@@ -303,34 +310,37 @@ export function makeShape(q: ShapeSpec, solid: Solid): FieldShape {
     intoWalls(N, blocked, [edge, along, side]);
     return { kind: 'crack', x0, z0, cell, n: N, edge, along, side, levels: empty, path };
   }
-  /* The pool. */
-  const p = MAGE.shapes.pool;
+  /* The splash. */
+  const p = MAGE.shapes.splash;
   const cell = MAGE.shapes.cell * Math.max(1, scale);
-  const ax = q.even ? 0 : Math.sin(q.yaw);
-  const az = q.even ? 0 : Math.cos(q.yaw);
-  // It leans forward, so the grid does too.
-  const ahead = q.even ? 0 : q.radius * 0.45;
-  const x0 = q.x + ax * ahead - (N * cell) / 2;
-  const z0 = q.z + az * ahead - (N * cell) / 2;
+  const x0 = q.x - (N * cell) / 2;
+  const z0 = q.z - (N * cell) / 2;
   const blocked = wallsOf(solid, x0, z0, cell, N);
   const edge = new Float32Array(N * N).fill(FAR);
   const at = Math.floor((q.z - z0) / cell) * N + Math.floor((q.x - x0) / cell);
   edge[at] = 0;
   blocked[at] = 0;
-  const wobble = q.even ? p.wobble * 0.4 : p.wobble;
-  const cells = (area * p.full) / (cell * cell);
+  // Arms of its own: how many, which way (turned with the aim), how long and how wide.
+  const reach = splashReach(q);
+  const cos = Math.cos(q.yaw);
+  const sin = Math.sin(q.yaw);
+  // The flood runs at each heading's own speed, so its front has the arms' outline until a wall says otherwise.
+  const cells = area / (cell * cell);
   const order = flood(
     N,
     cell,
     blocked,
     edge,
     [at],
-    (i, dx, dz) => {
-      const against = q.even ? 0 : (1 - (dx * ax + dz * az) / Math.hypot(dx, dz)) / 2;
-      const rough = noise((x0 + (i % N) * cell) * p.rough, (z0 + ((i / N) | 0) * cell) * p.rough, 5);
-      return (1 + p.lean * against) * Math.exp((rough - 0.5) * wobble);
+    (i) => {
+      const dx = x0 + ((i % N) + 0.5) * cell;
+      const dz = z0 + (((i / N) | 0) + 0.5) * cell;
+      // The ruffle turns and moves with the splash, so a preview is one steady outline.
+      const u = ((dx - q.x) * cos - (dz - q.z) * sin) / scale;
+      const v = ((dx - q.x) * sin + (dz - q.z) * cos) / scale;
+      return Math.exp((noise(u * p.rough + 50, v * p.rough + 50, q.seed) - 0.5) * p.wobble) / reach(Math.atan2(dx - q.x, dz - q.z));
     },
-    Math.ceil(cells * 1.5),
+    Math.ceil(cells * 1.6),
     FAR
   );
   const levels = new Float32Array(101);
@@ -339,7 +349,28 @@ export function makeShape(q: ShapeSpec, solid: Solid): FieldShape {
   const last = edge[order[order.length - 1]!]!;
   for (let i = 0; i < N * N; i++) if (edge[i]! > last) edge[i] = last + 0.5;
   intoWalls(N, blocked, [edge]);
-  return { kind: 'pool', x0, z0, cell, n: N, edge, along: empty, side: empty, levels, path: [{ x: q.x, z: q.z, s: 0 }] };
+  return { kind: 'splash', x0, z0, cell, n: N, edge, along: empty, side: empty, levels, path: [{ x: q.x, z: q.z, s: 0 }] };
+}
+
+/** How far a splash runs at each heading, 1 being its longest arm's scale: a low body with a few uneven arms. */
+function splashReach(q: ShapeSpec): (heading: number) => number {
+  const p = MAGE.shapes.splash;
+  const mild = q.even ? p.lasting : 1;
+  const n = p.arms[0] + Math.floor(hash(1, 1, q.seed) * (p.arms[1] - p.arms[0] + 1));
+  const arms: [number, number, number][] = [];
+  let h = q.yaw + hash(2, 1, q.seed) * Math.PI * 2;
+  for (let k = 0; k < n; k++) {
+    arms.push([h, mild * (p.long[0] + (p.long[1] - p.long[0]) * hash(3, k, q.seed)), p.wide[0] + (p.wide[1] - p.wide[0]) * hash(4, k, q.seed)]);
+    h += ((Math.PI * 2) / n) * (0.55 + 0.9 * hash(5, k, q.seed));
+  }
+  return (heading) => {
+    let r = 1;
+    for (const [at, long, wide] of arms) {
+      const d = Math.atan2(Math.sin(heading - at), Math.cos(heading - at)) / wide;
+      r += long * Math.exp(-d * d);
+    }
+    return r;
+  };
 }
 
 function sample(s: FieldShape, g: Float32Array, x: number, z: number): number {
@@ -354,15 +385,14 @@ function sample(s: FieldShape, g: Float32Array, x: number, z: number): number {
   return (g[k]! * (1 - a) + g[k + 1]! * a) * (1 - b) + (g[k + s.n]! * (1 - a) + g[k + s.n + 1]! * a) * b;
 }
 
-/** How much of itself a shape has reached at this age: the crack's length, or the pool's area, 0..1. */
+/** How much of itself a shape has reached at this age: the crack's length, or the splash's area, 0..1. */
 export function shapeGrown(kind: FieldShape['kind'], age: number): number {
-  const c = kind === 'crack' ? MAGE.shapes.crack : MAGE.shapes.pool;
-  const from = kind === 'crack' ? c.start : c.start / MAGE.shapes.pool.full;
-  return Math.min(1, from + (1 - from) * Math.max(0, age / c.grow));
+  const c = kind === 'crack' ? MAGE.shapes.crack : MAGE.shapes.splash;
+  return Math.min(1, c.start + (1 - c.start) * Math.max(0, age / c.grow));
 }
-/** The pool's water level at this age. */
-export function poolLevel(s: FieldShape, age: number): number {
-  const k = shapeGrown('pool', age) * 100;
+/** A splash's water level at this age. */
+export function splashLevel(s: FieldShape, age: number): number {
+  const k = shapeGrown('splash', age) * 100;
   const i = Math.min(99, Math.floor(k));
   return s.levels[i]! + (s.levels[i + 1]! - s.levels[i]!) * (k - i);
 }
@@ -372,14 +402,14 @@ export const crackReach = (s: FieldShape): number => Math.max(s.path[s.path.leng
 /** The edge at a point: 0 or less is inside the field, more is outside it. */
 export function shapeEdge(s: FieldShape, x: number, z: number, age: number): number {
   const e = sample(s, s.edge, x, z);
-  if (s.kind === 'pool') return e - poolLevel(s, age);
+  if (s.kind === 'splash') return e - splashLevel(s, age);
   if (e >= FAR / 2) return e;
   // It opens both ways from the aim.
   return Math.max(e, Math.abs(sample(s, s.along, x, z)) - shapeGrown('crack', age) * crackReach(s) - 0.001);
 }
 
-/** How far a shape has got at this age, in the units of its own edge: a pool's water level, a crack's metres from the aim. */
-export const shapeCut = (s: FieldShape, age: number): number => (s.kind === 'pool' ? poolLevel(s, age) : shapeGrown('crack', age) * crackReach(s));
+/** How far a shape has got at this age, in the units of its own edge: a splash's water level, a crack's metres from the aim. */
+export const shapeCut = (s: FieldShape, age: number): number => (s.kind === 'splash' ? splashLevel(s, age) : shapeGrown('crack', age) * crackReach(s));
 
 /**
  * Where a field lands when someone at (x, z) drops it at a spot: no further than
@@ -387,7 +417,7 @@ export const shapeCut = (s: FieldShape, age: number): number => (s.kind === 'poo
  * when it has a shape, back out of a wall it was aimed into. The rules and the
  * drop preview both ask this.
  */
-export function placeField(emo: number, shaped: boolean, x: number, z: number, tx: number, tz: number, range: number, facing: number, solid: Solid): { x: number; z: number; yaw: number } {
+export function placeField(shaped: boolean, x: number, z: number, tx: number, tz: number, range: number, facing: number, solid: Solid): { x: number; z: number; yaw: number } {
   let dx = tx - x;
   let dz = tz - z;
   const d = Math.hypot(dx, dz);
@@ -396,6 +426,6 @@ export function placeField(emo: number, shaped: boolean, x: number, z: number, t
     dz *= range / d;
   }
   let k = 1;
-  if (shaped && isShaped(emo)) while (k > 0 && solid(x + dx * k, z + dz * k)) k = Math.max(0, k - 0.04);
+  if (shaped) while (k > 0 && solid(x + dx * k, z + dz * k)) k = Math.max(0, k - 0.04);
   return { x: x + dx * k, z: z + dz * k, yaw: d < 0.2 ? facing : Math.atan2(dx, dz) };
 }

@@ -97,7 +97,7 @@ export type Finisher = (typeof FINISHERS)[number];
 export const FIELD = {
   /** A zone cast on a field: bigger and longer. */
   BIG: 0x10,
-  /** Has its emotion's own shape (shapes.ts); without it, a circle. */
+  /** Covers an uneven patch of ground (shapes.ts); without it, a circle. */
   SHAPED: 0x20,
   /** Always there (a world object's). */
   LASTING: 0x40
@@ -172,9 +172,9 @@ export const MAGE = {
   padTapRange: 4,
   fieldDropCooldown: 0.35,
   /**
-   * Fields that are not circles (Gus, 2026-12-23): Rage a long crack, Grief a
-   * spreading pool, each covering about the ground its circle would. Sizes are
-   * for a normal field; a bigger one scales up. See shapes.ts.
+   * The ground fields and zones cover (Gus, 2026-12-23: random outlines, never
+   * a perfect circle), each as much as the circle of its radius. Sizes are for
+   * a normal field; a bigger one scales up. See shapes.ts.
    */
   shapes: {
     /** Cells a side and metres a cell of the grid a shape is kept in. */
@@ -189,11 +189,12 @@ export const MAGE = {
      */
     crack: { length: 8.4, half: 0.85, back: 0.35, start: 0.12, grow: 0.35, step: 0.6, wander: 0.5, clear: 0.3, jag: 0.5 },
     /**
-     * The pool: poured at `start` of its circle's area, it spreads for `grow`
-     * seconds to `full` times that area (about its circle's over a field's
-     * life), leaning the way it was aimed. `rough` and `wobble`: the ground.
+     * The splash every field lands as: from `start` of its area to all of it in
+     * `grow` seconds. Its body has between arms[0] and arms[1] arms, each `long`
+     * times the body further and `wide` radians to a side; `lasting` calms those
+     * of a world object's. `rough` and `wobble` ruffle the whole outline.
      */
-    pool: { start: 0.3, full: 1.5, grow: 6, lean: 0.9, rough: 0.7, wobble: 2.2 }
+    splash: { start: 0.25, grow: 0.3, arms: [2, 6], long: [0.9, 4.5], wide: [0.1, 0.4], lasting: 0.6, rough: 1.3, wobble: 2.6 }
   },
   /** The grave's neutral field (a world object: a permanent source; Grief is my pick for a grave). */
   graveRadius: 1.8,
@@ -376,4 +377,4 @@ export const MAGE = {
 
 /** Hash of MAGE: two sessions with the same hash were played on the same numbers. */
 export const MAGE_HASH = configHash(MAGE);
-export const MAGE_VERSION = '0.3.0';
+export const MAGE_VERSION = '0.4.0';

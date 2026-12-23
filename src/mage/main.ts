@@ -20,7 +20,6 @@ import { loadModels } from '../kit/client/models.js';
 import { ARENA_ROOM, ARENA_SPOTS } from './sim/arena.js';
 import {
   DEFAULT_LOADOUT,
-  EMO,
   EMOTION_COLOR,
   ENEMY_SETS,
   FIELD_EMOTIONS,
@@ -77,11 +76,10 @@ function storedLoadout(): Emotion[] {
   } catch {
     /* storage off: the default */
   }
-  // The playable page starts with the two fields that have shapes on 1 and 2.
-  return study ? [EMO.rage, EMO.grief, EMO.hope] : [...DEFAULT_LOADOUT];
+  return [...DEFAULT_LOADOUT];
 }
 let loadout = storedLoadout();
-/** Rage and Grief in their own shapes, or every area round. */
+/** Areas with a random, uneven outline, or perfect circles. */
 let areaShapes = params.get('shapes') !== '0';
 let casterFields = study ? params.get('caster') === '1' : params.get('caster') !== '0';
 /** Which enemies stand in the arena (?enemies=beasts|unquiet|demons|sorcerers|hunters|mix). */
@@ -98,7 +96,7 @@ function showShapes(on: boolean): void {
   areaShapes = on;
   send('shapes', { on });
   const b = document.getElementById('areas');
-  if (b) b.textContent = on ? 'Areas: crack and pool' : 'Areas: all circles';
+  if (b) b.textContent = on ? 'Areas: random outlines' : 'Areas: circles';
 }
 function startRun(): void {
   send('loadout', { fields: loadout });
@@ -557,7 +555,7 @@ function frame(now: number): void {
   marks.aim.z = input.aim.z;
   marks.aim.drop = input.dropping >= 0 ? (loadout[input.dropping] ?? -1) : -1;
   areas.begin();
-  marks.update(view, dt, elapsed, { x: mageX, z: mageZ }, areaShapes);
+  marks.update(view, dt, elapsed, { x: mageX, z: mageZ }, areaShapes, h?.outline ?? 0);
   if (show) {
     const aim = demo.on ? demo.aim : marks.aim;
     show.update(view, h, dt, elapsed, { mageX, mageZ, viewX, viewZ, camX: rig.target.x, camZ: rig.target.z, aim });
