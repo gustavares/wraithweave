@@ -56,8 +56,12 @@ const PAD_SAMPLE_MS = 8;
 export class MageInput {
   /** Where you aim (world), and whether there is an aim yet. */
   readonly aim = { x: 0, z: 0, on: false };
-  /** The slot a held D-pad direction is about to drop, or -1. */
-  dropping = -1;
+  /** The slot a held D-pad direction or 1/2/3 key is about to drop (the preview shows it), or -1. */
+  get dropping(): number {
+    return this.padDropping >= 0 ? this.padDropping : this.keySlot;
+  }
+  private padDropping = -1;
+  private keySlot = -1;
   device: 'mouse' | 'pad' = 'mouse';
   private readonly keys = new Set<string>();
   private pointer = { x: 0, y: 0, in: false };
@@ -114,9 +118,13 @@ export class MageInput {
       { passive: false }
     );
     window.addEventListener('keydown', (e) => this.keyDown(e));
-    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('keyup', (e) => {
+      this.keys.delete(e.code);
+      if (this.keySlot >= 0 && SLOT_KEYS[e.code] === this.keySlot) this.dropKey();
+    });
     window.addEventListener('blur', () => {
       this.keys.clear();
+      this.keySlot = -1;
       this.held.bolt = this.held.orb = false;
     });
     setInterval(() => this.samplePad(), PAD_SAMPLE_MS);
@@ -153,7 +161,12 @@ export class MageInput {
     const shape = CAST_KEYS[code];
     if (shape) return this.cast(shape);
     const slot = SLOT_KEYS[code];
-    if (slot !== undefined) return this.deps.send('drop', { slot, x: this.aim.x, z: this.aim.z });
+    if (slot !== undefined) {
+      // Held, it shows the outline the field will have; let go (or press another), it drops.
+      if (this.keySlot >= 0) this.dropKey();
+      this.keySlot = slot;
+      return;
+    }
     switch (code) {
       case 'Space':
         return this.deps.send('dodge', { x: this.moveX, z: this.moveZ });
@@ -176,6 +189,12 @@ export class MageInput {
       case 'KeyH':
         return this.deps.toggleHelp();
     }
+  }
+
+  private dropKey(): void {
+    this.pointAim();
+    this.deps.send('drop', { slot: this.keySlot, x: this.aim.x, z: this.aim.z });
+    this.keySlot = -1;
   }
 
   private cast(shape: CastShape): void {
@@ -308,7 +327,7 @@ export class MageInput {
     for (const [btn, slot] of PAD_SLOTS) {
       if (pressed(btn) && !this.dropHold) this.dropHold = { button: btn, slot, t: 0 };
     }
-    this.dropping = -1;
+    this.padDropping = -1;
     if (this.dropHold) {
       this.dropHold.t += dt;
       const k = Math.min(1, this.dropHold.t / SLIDE);
@@ -316,11 +335,11 @@ export class MageInput {
       const p = at(dist);
       this.aim.x = p.x;
       this.aim.z = p.z;
-      this.dropping = this.dropHold.slot;
+      this.padDropping = this.dropHold.slot;
       if (released(this.dropHold.button)) {
         this.deps.send('drop', { slot: this.dropHold.slot, x: p.x, z: p.z });
         this.dropHold = null;
-        this.dropping = -1;
+        this.padDropping = -1;
       }
     }
     this.padPrev = down;

@@ -172,7 +172,7 @@ export class Hud {
       ['Space', 'dodge'],
       ['F', 'staff hit (or swing the Arm weapon)'],
       ['G', 'throw the weapon (aim at the ally to hand it)'],
-      ['1 / 2 / 3', 'drop a field at the cursor (6 m at most)'],
+      ['1 / 2 / 3', 'hold to see its outline, let go to drop it (6 m at most)'],
       ['Z / C', 'turn the camera'],
       ['wheel, = / −', 'zoom'],
       ['Backspace', 'restart']

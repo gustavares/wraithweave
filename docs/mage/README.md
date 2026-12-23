@@ -33,7 +33,7 @@ with a family set; the panel's Enemies list does the same), `?seed=`,
 | Dodge | Space (along your movement) | A (along the left stick) |
 | Staff hit (or swing the Arm weapon) | F | X |
 | Throw or hand the weapon | G (aim at the ally to hand it) | B (nearest ally along the aim) |
-| Drop field 1 / 2 / 3 | 1 / 2 / 3 at the cursor (6 m at most) | D-pad ◀ ▲ ▶: tap 4 m, hold slides to 6 m, release drops |
+| Drop field 1 / 2 / 3 | 1 / 2 / 3 at the cursor (6 m at most): hold shows its outline, release drops | D-pad ◀ ▲ ▶: tap 4 m, hold slides to 6 m, release drops |
 | Turn the camera 90° | Z / C | right stick click |
 | Zoom | wheel, = / − | — |
 | Restart | Backspace | Back |
