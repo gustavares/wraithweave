@@ -384,11 +384,12 @@ export class LookShow {
     } else if (emo === 5) for (let k = few(9); k > 0; k--) { const [px, pz] = at(); this.motes(5, px, 0.1, pz, 1, 0.05); }
     else if (emo === 6) for (let k = few(4); k > 0; k--) { const [px, pz] = at(); this.motes(6, px, 0.15, pz, 1, 0.05); }
     else for (let k = few(12); k > 0; k--) { const [px, pz] = at(); this.motes(0, px, 0.1, pz, 1, 0.05); }
-    // Whose it is: wisps in the team's colour that rise from its ground, round for yours, sharp for theirs.
-    if (team !== TEAM.neutral) for (let k = few(5); k > 0; k--) { const [px, pz] = at(); f.bit({ k: team === TEAM.players ? SP.dot : SP.glint, x: px, y: 0.1, z: pz, vy: 0.35 + r() * 0.5, vx: (r() - 0.5) * 0.4, vz: (r() - 0.5) * 0.4, c: TEAM_C[team]!, p: 2.2, s0: team === TEAM.players ? 0.09 : 0.16, s1: 0.03, life: 1 + r() * 0.8, vr: 2 }); }
+    // Whose it is, in its own colour: bright wisps rise from yours, dark smoke from theirs.
+    if (team === TEAM.players) for (let k = few(5); k > 0; k--) { const [px, pz] = at(); f.bit({ k: SP.dot, x: px, y: 0.1, z: pz, vy: 0.35 + r() * 0.5, vx: (r() - 0.5) * 0.4, vz: (r() - 0.5) * 0.4, c: EMO_HOT[emo]!, p: 2.2, s0: 0.09, s1: 0.03, life: 1 + r() * 0.8 }); }
+    else if (team !== TEAM.neutral) for (let k = few(5); k > 0; k--) { const [px, pz] = at(); f.bit({ k: SP.smoke, x: px, y: 0.15, z: pz, vy: 0.3 + r() * 0.4, vx: (r() - 0.5) * 0.3, vz: (r() - 0.5) * 0.3, c: C.copy(EMO_DEEP[emo]!).multiplyScalar(0.35).clone(), p: 1, a: 0.5, s0: 0.2, s1: 0.6, life: 1.4 + r() * 0.6, rot: r() * 6, back: true }); }
     // It is lit from the middle of its ground, on the way there while it spreads.
     const go = d ? shapeGrown(age) : 0, lx = d ? x + (d.cx - x) * go : x, lz = d ? z + (d.cz - z) * go : z;
-    f.light(lx, 0.9, lz, EMO_MAIN[emo]!, (emo === 2 || emo === 4 ? 2 : 3) * fade * Math.min(1, area), R + 3.2, 1.1);
+    f.light(lx, 0.9, lz, EMO_MAIN[emo]!, (emo === 2 || emo === 4 ? 2 : 3) * (team === TEAM.enemies ? 0.5 : 1) * fade * Math.min(1, area), R + 3.2, 1.1);
   }
 
   /**

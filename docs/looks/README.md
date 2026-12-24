@@ -25,8 +25,9 @@ over a demo mage. Both pages run `src/mage/main.ts`.
   what it does to the floor: Rage scorches it, Grief soaks it, Envy creeps over
   it, Fear, Hope and Calm lie on it as mist and light. Each thins out unevenly
   across its edge, and goes patch by patch when its time is up (the seconds
-  are in the side panel). Whose it is shows as patches of the team's light
-  along the edge, and wisps of it that rise, round for yours and sharp for theirs.
+  are in the side panel). Its spell's colour is the only colour in it: no team
+  blue or red (Gus, 2026-12-24). An enemy's area is the same colour gone dark,
+  with black turning over in it and smoke rising; yours is bright, with sparks.
 
 The field shader reads the rules' own grid (`src/mage/client/shapes.ts`), one
 layer of a texture a field: when the spread gets to each spot. The rules' edge

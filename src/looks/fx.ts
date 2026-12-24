@@ -5,8 +5,9 @@
  *
  * How it stays readable in a fight: the floor under a field keeps its own
  * picture (a faint fill, never a solid disc); the EMOTION is the colour and the
- * moving pattern inside; the TEAM is patches of its light caught along the
- * uneven edge and wisps rising from it (no line round it: Gus, 2026-12-23).
+ * moving pattern inside, and the only colour there (no line round it, no team
+ * blue or red: Gus, 2026-12-23 and 24). An enemy's is the same colour gone
+ * dark, with black turning over in it and smoke rising from it.
  * White-hot is kept for the instant of a hit.
  */
 import * as THREE from 'three';
@@ -90,10 +91,9 @@ void main(){ vec2 q=position.xz*(a0.w+.9); if(a2.w>.5) q=a4.xy+position.xz*a4.z-
 //
 // Nothing here draws a line round a field. Each emotion does to the floor what
 // it would do: scorches it, soaks it, creeps over it, and thins out unevenly
-// across the edge the rules use. Whose it is shows as patches of the team's
-// light drifting along that edge (and in the wisps that rise from it, show.ts).
+// across the edge the rules use. An enemy's does the same, darker and murky.
 const FIELD_F = `
-uniform float time,toon,power; uniform vec3 M[7],H[7],D[7],T[4]; uniform highp sampler2DArray shapes; varying vec2 vW,vU; varying vec4 vC,vD; varying float vR,vCut,vK; ${NOISE}
+uniform float time,toon,power; uniform vec3 M[7],H[7],D[7]; uniform highp sampler2DArray shapes; varying vec2 vW,vU; varying vec4 vC,vD; varying float vR,vCut,vK; ${NOISE}
 float vedge(vec2 p){ vec2 n=floor(p),f=fract(p),mr=vec2(0.); float md=8.; vec2 mg=vec2(0.); for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ vec2 g=vec2(i,j),r=g+h22(n+g)-f; float d=dot(r,r); if(d<md){ md=d; mr=r; mg=g; } } md=8.; for(int j=-2;j<=2;j++) for(int i=-2;i<=2;i++){ vec2 g=mg+vec2(i,j),r=g+h22(n+g)-f; if(dot(mr-r,mr-r)>1e-5) md=min(md,dot(.5*(mr+r),normalize(r-mr))); } return md; }
 float ridge(vec2 p,float w){ return smoothstep(w,0.,abs(fb(p)-.5)); }
 float reach(vec2 u,float l){ return texture(shapes,vec3(u,l)).r; }
@@ -119,11 +119,12 @@ void main(){ int e=int(vC.x+.5); float seed=vD.x*13.7,age=vD.z,t=time,fade=vC.z;
  else if(e==6){ float n=fb(w*.7+vec2(t*.05,t*.03)+seed),s=sin(deep*9.-t*.9+big*7.)*.5+.5; pat=.16+smoothstep(.35,.75,n)*.34+pow(s,6.)*.2*smoothstep(.4,.6,fb(w*.8-seed)); hot=pow(s,24.)*.12+smoothstep(.72,.85,fb(w*2.6-seed+t*.03))*.15; dark=.5; veil=smoothstep(.45,-.5,off+big*1.1); }
  else { float n=fb(w*.95+vec2(t*.24,-t*.15)+seed+fb(w*.7-t*.1)*1.4); pat=smoothstep(.36,.72,n)*.55+.1; hot=smoothstep(.68,.82,n)*.12; dark=.24; veil=smoothstep(.45,-.5,off+big*1.1); if(vD.y>.5){ float s=pow(sin(t*3.14159*1.)*.5+.5,3.); pat*=1.+s*.8; } }
  if(e!=1&&e!=5) pat+=front*.4;
- // Whose: the team's light caught in patches along the edge.
- float mine=exp(-pow((ragged+.16)*4.6,2.))*smoothstep(.5,.68,fb(w*.75+seed*2.+vec2(t*.13,-t*.1)))*(vC.y>1.5&&vC.y<2.5?.35:1.);
- vec3 m=M[e],tc=T[int(vC.y+.5)],c; float al;
- if(toon>.5){ float b=step(.5,veil*(e==1||e==5?body:1.)),q=step(.34,pat); c=mix(D[e]*1.4+m*.16,m*.8,q); c=mix(c,H[e]*1.05,step(.42,hot)); al=mix(.62,.92,q)*b; float tm=step(.72,mine); c=mix(c,tc,tm); al=max(al,tm*.95); c*=al; }
- else { c=(m*(.05*body+pat*1.15)+H[e]*hot*1.4)*power*veil+tc*mine*.55*power; al=clamp(dark,0.,.92)*stain*(e==4||e==0?1.:.55+.45*inside); }
+ // Whose: only the spell's own colour either way. Theirs is gone bad: half its
+ // light, with something black turning over in it.
+ float bad=vC.y>.5&&vC.y<1.5?1.:0.,murk=bad*smoothstep(.4,.62,fb(w*1.15+seed*1.7+vec2(fb(w*.8+t*.08),fb(w*.8-t*.07+4.))*1.5-t*.05));
+ vec3 m=M[e],c; float al;
+ if(toon>.5){ float b=step(.5,veil*(e==1||e==5?body:1.)),q=step(.34,pat); c=mix(D[e]*1.4+m*.16,m*.8,q); c=mix(c,H[e]*1.05,step(.42,hot)); al=mix(.62,.92,q)*b; c*=1.-.35*bad; c=mix(c,D[e]*.45,step(.5,murk)); al=max(al,.9*step(.5,murk)*b); c*=al; }
+ else { c=(m*(.05*body+pat*1.15)+H[e]*hot*1.4)*power*veil*(1.-(e==1?.62:.45)*bad)*(1.-.8*murk); al=clamp(max(dark,bad*.72+murk*.25),0.,.94)*stain*mix(e==4||e==0?1.:.55+.45*inside,1.,murk); }
  gl_FragColor=vec4(c,al)*smoothstep(0.,.35,fade)*smoothstep(0.,.1,age); }`;
 
 const CRYSTAL_V = `

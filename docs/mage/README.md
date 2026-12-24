@@ -46,8 +46,8 @@ Movement follows the camera, so it stays right at every quarter turn.
 All from the decisions on the "Mage game so far" page:
 
 - **Fields:** Rage, Fear, Grief, Hope, Envy, Calm. You bring 3 (the panel's
-  picker, kept in `localStorage` `wraithweave.loadout.v1`). Team-owned in
-  your team's colour, about 8 s each, 3 at most (a new one replaces the
+  picker, kept in `localStorage` `wraithweave.loadout.v1`). Team-owned (yours
+  bright, an enemy's dark, both in the spell's own colour), about 8 s each, 3 at most (a new one replaces the
   oldest), dropped where you aim. The grave is a neutral permanent field.
 - **They spread on their own** (Gus, 2026-12-23): you pick where a field starts
   and which way to push it, not where it ends up. It bursts where it lands and

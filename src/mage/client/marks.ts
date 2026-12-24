@@ -144,12 +144,14 @@ export class Marks {
     this.root.add(this.ground.mesh, this.discs.mesh, this.rings.mesh, this.arcs.mesh, this.chains);
   }
 
-  /** A field's ground with no line round it: it thins out over its last half metre, in the team's colour. */
-  private soft(d: DrawnShape, cut: number, color: number, team: number, strength: number): void {
-    this.ground.fill(d, cut * 1.06, 0.03, team, 0.07 * strength);
-    this.ground.fill(d, cut, 0.031, team, 0.08 * strength);
-    this.ground.fill(d, cut * 0.93, 0.032, color, 0.12 * strength);
-    this.ground.fill(d, cut * 0.85, 0.033, color, 0.1 * strength);
+  /** A field's ground with no line round it: only its own colour, thinning out over its last half metre; an enemy's is dark. */
+  private soft(d: DrawnShape, cut: number, color: number, theirs: boolean, strength: number): void {
+    const c = theirs ? ((color >> 1) & 0x7f7f7f) - ((color >> 3) & 0x1f1f1f) : color;
+    const k = theirs ? 3.2 : 1;
+    this.ground.fill(d, cut * 1.06, 0.03, c, 0.06 * strength * k);
+    this.ground.fill(d, cut, 0.031, c, 0.07 * strength * k);
+    this.ground.fill(d, cut * 0.93, 0.032, c, 0.1 * strength * k);
+    this.ground.fill(d, cut * 0.85, 0.033, c, 0.1 * strength * k);
   }
 
   /** A custom fx event from the sim. */
@@ -195,7 +197,7 @@ export class Marks {
         const breathe = 0.85 + 0.15 * Math.sin(elapsed * 2.4 + x);
         const d = this.areas.get(view, i);
         if (d) {
-          this.soft(d, shapeCut(d.shape, viewAge(view, i)), EMOTION_COLOR[emo]!, TEAM_COLOR[team]!, fade * breathe);
+          this.soft(d, shapeCut(d.shape, viewAge(view, i)), EMOTION_COLOR[emo]!, team === TEAM.enemies, fade * breathe);
           continue;
         }
         this.discs.add(x, 0.03, z, r, EMOTION_COLOR[emo]!, 0.22 * fade * breathe);
@@ -211,7 +213,7 @@ export class Marks {
         const pulse = 0.7 + 0.3 * Math.sin(elapsed * 9);
         const d = this.areas.get(view, i);
         if (d) {
-          this.soft(d, shapeCut(d.shape, viewAge(view, i)), EMOTION_COLOR[emo]!, puddle ? EMOTION_COLOR[MAGE.graveEmotion]! : TEAM_COLOR[team]!, 0.8 * fade * pulse);
+          this.soft(d, shapeCut(d.shape, viewAge(view, i)), EMOTION_COLOR[emo]!, team === TEAM.enemies, 0.8 * fade * pulse);
           continue;
         }
         this.discs.add(x, 0.035, z, r, EMOTION_COLOR[emo]!, 0.18 * fade * pulse);
