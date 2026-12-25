@@ -4,8 +4,8 @@ import { pose, type FigureKit, type Glow, type Nodes, type Pose } from './figure
 import type { Style } from './styles.js';
 import { outline, surface, type SurfaceOptions } from './surfaces.js';
 
-const M = new THREE.Matrix4(), W = new THREE.Matrix4(), V = new THREE.Vector3(), WHITE = new THREE.Color(1, 1, 1);
-export type Kind = 'robe' | 'spirit' | 'beast' | 'demon' | 'hunter';
+const M = new THREE.Matrix4(), R = new THREE.Matrix4(), W = new THREE.Matrix4(), V = new THREE.Vector3(), WHITE = new THREE.Color(1, 1, 1);
+export type Kind = 'robe' | 'spirit' | 'beast' | 'demon' | 'hunter' | 'goose';
 
 export class Crowd {
   readonly root = new THREE.Group();
@@ -47,13 +47,16 @@ export class Crowd {
     this.n = 0;
   }
 
-  /** Stand one figure; `lights` hears where its eyes and gems are. */
-  add(x: number, y: number, z: number, yaw: number, scale: number, p: Pose, flash: number, tint: THREE.Color | null, lights?: (g: Glow, x: number, y: number, z: number) => void): void {
+  /** Stand one figure; `lights` hears where its eyes and gems are. A `flash` below 0 draws it in stone. */
+  add(x: number, y: number, z: number, yaw: number, scale: number, p: Pose, flash: number, tint: THREE.Color | null, lights?: (g: Glow, x: number, y: number, z: number) => void, tilt?: { yaw: number; a: number }): void {
     if (this.n >= this.max) return;
     const i = this.n++;
     pose(this.kind, this.nodes, p);
     // A flinch: squashed for the instant of a hit.
-    M.makeRotationY(yaw).scale(V.set(scale * (1 + flash * 0.07), scale * (1 - flash * 0.05), scale * (1 + flash * 0.07))).setPosition(x, y, z);
+    M.makeRotationY(yaw).scale(V.set(scale * (1 + Math.max(0, flash) * 0.07), scale * (1 - Math.max(0, flash) * 0.05), scale * (1 + Math.max(0, flash) * 0.07)));
+    // Going over: turned about where it stands, toward `yaw`.
+    if (tilt) M.premultiply(R.makeRotationAxis(V.set(Math.cos(tilt.yaw), 0, -Math.sin(tilt.yaw)), tilt.a));
+    M.setPosition(x, y, z);
     for (const m of this.meshes) {
       m.node.updateMatrix();
       W.multiplyMatrices(M, m.node.matrix);

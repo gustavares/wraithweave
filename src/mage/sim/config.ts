@@ -12,7 +12,7 @@
 import { configHash } from 'gravemind/core';
 
 /** Archetype names, in wire order (`store.arch` indexes this list). Append only. */
-export const MAGE_ARCHETYPES = ['mage', 'ally', 'dummy', 'caster', 'grave', 'field', 'zone', 'bolt', 'orb', 'wall', 'weapon', 'beast', 'spirit', 'demon', 'boss', 'hunter', 'stone', 'heart'] as const;
+export const MAGE_ARCHETYPES = ['mage', 'ally', 'dummy', 'caster', 'grave', 'field', 'zone', 'bolt', 'orb', 'wall', 'weapon', 'beast', 'spirit', 'demon', 'boss', 'hunter', 'stone', 'heart', 'slash'] as const;
 export type MageArchetype = (typeof MAGE_ARCHETYPES)[number];
 export const MA = {
   mage: 0,
@@ -32,7 +32,8 @@ export const MA = {
   boss: 14,
   hunter: 15,
   stone: 16,
-  heart: 17
+  heart: 17,
+  slash: 18
 } as const;
 /** Archetypes that are bodies (units: hp, the state byte's UNIT bits). Dark sorcerers use 'caster'. */
 export const UNIT_ARCHES: readonly number[] = [MA.mage, MA.ally, MA.dummy, MA.caster, MA.beast, MA.spirit, MA.demon, MA.boss, MA.hunter, MA.heart];
@@ -77,7 +78,7 @@ export const FAMILIES = ['beast', 'unquiet', 'demon', 'boss', 'sorcerer', 'hunte
 export type Family = (typeof FAMILIES)[number];
 
 /** What the arena can spawn: the training cast, one family, or a mix. */
-export const ENEMY_SETS = ['training', 'beasts', 'unquiet', 'demons', 'sorcerers', 'hunters', 'mix'] as const;
+export const ENEMY_SETS = ['training', 'beasts', 'unquiet', 'demons', 'sorcerers', 'hunters', 'mix', 'row', 'pack'] as const;
 export type EnemySet = (typeof ENEMY_SETS)[number];
 export const ENEMY_SET_LABEL: Record<EnemySet, string> = {
   training: 'Training dummies',
@@ -86,7 +87,9 @@ export const ENEMY_SET_LABEL: Record<EnemySet, string> = {
   demons: 'Demons',
   sorcerers: 'Dark sorcerers',
   hunters: 'Witch hunters',
-  mix: 'A mix of all five'
+  mix: 'A mix of all five',
+  row: 'Dummies close together',
+  pack: 'A pack to fight'
 };
 
 /** The seven finishers (Gus, 2026-12-15/16). */
@@ -100,7 +103,9 @@ export const FIELD = {
   /** Covers an uneven patch of ground (shapes.ts); without it, a circle. */
   SHAPED: 0x20,
   /** Always there (a world object's). */
-  LASTING: 0x40
+  LASTING: 0x40,
+  /** An Echo chamber (six.ts). */
+  ECHO: 0x80
 } as const;
 
 /** `state` byte bits of units (mage, ally, dummies): what the client shows on them. */
@@ -368,9 +373,29 @@ export const MAGE = {
    * and none of its effects; plain casts, the ghost blade and plain staff
    * hits land in full. A side of their own: they fight everyone.
    */
-  hunter: { hp: 80, radius: 0.45, speed: 3.4, cut: 9, reach: 1.2, every: 1.1, eraseReach: 3, resist: 0.25 }
+  hunter: { hp: 80, radius: 0.45, speed: 3.4, cut: 9, reach: 1.2, every: 1.1, eraseReach: 3, resist: 0.25 },
+
+  /* ------------------------------------------- the six test spells (six.ts) */
+  six: {
+    /** The sword's cut flies out as a wide slash, through everyone in its path. `half`: half its width. */
+    slash: { speed: 15, range: 10, half: 1.5, damage: 8, spellDamage: 4, knock: 0.7, recovery: 0.4 },
+    /** The sword in hand, in place of the staff hit's numbers. */
+    cut: { damage: 9, reach: 1.9 },
+    /** A goose goes for whoever is nearest, its own side too. */
+    goose: { time: 6, speed: 4.6, bite: 4, every: 0.7, reach: 0.55, nudge: 0.6, knocked: 2.2 },
+    /** Echo chamber: the second cast turns away by at least `turn` radians, any way. */
+    echo: { turn: 0.5 },
+    /** Behind you: how near an enemy must be, how far behind it you come out, how long you stay unseen. */
+    behind: { reach: 11, back: 1.5, unseen: 3 },
+    /** A statue pushed over slides this fast for this long; within `cone` radians it leans toward the next one. */
+    stone: { time: 5, fallTime: 0.55, fallSpeed: 6.5, hit: 0.35, damage: 16, knock: 1.6, cone: 1.1, lean: 5 },
+    /** Linked: how long, and how near a second enemy must be when the slash only met one. */
+    link: { time: 9, reach: 7 },
+    /** Chopped in three: size, speed, how hard they hit, how far they fly. Whoever is left joins up again. */
+    chop: { time: 10, size: 0.5, speed: 1.35, hits: 0.4, knocked: 3, apart: 0.9 }
+  }
 } as const;
 
 /** Hash of MAGE: two sessions with the same hash were played on the same numbers. */
 export const MAGE_HASH = configHash(MAGE);
-export const MAGE_VERSION = '0.6.0';
+export const MAGE_VERSION = '0.7.0';

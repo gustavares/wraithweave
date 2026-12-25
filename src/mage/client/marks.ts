@@ -6,6 +6,8 @@
  */
 import * as THREE from 'three';
 import type { RenderView } from 'gravemind/core';
+import type { MageHud } from '../sim/game.js';
+import { gooseGeometry } from './figures.js';
 import { shapeCut, trace, viewAge, type DrawnShape, type DropAim, type FieldShapes } from './shapes.js';
 import { EMOTION_COLOR, MA, MAGE, TEAM, TEAM_COLOR, UNIT, UNIT_ARCHES } from '../sim/config.js';
 
@@ -123,8 +125,9 @@ export class Marks {
   private readonly chains: THREE.LineSegments;
   private readonly chainPos: Float32Array;
   private readonly chainCol: Float32Array;
+  private readonly geese = new THREE.InstancedMesh(gooseGeometry(), new THREE.MeshStandardMaterial({ color: 0xf4f1e6, roughness: 0.8 }), 24);
   private readonly fx: Fx[] = [];
-  private readonly lines: { ax: number; az: number; bx: number; bz: number; color: number; t: number }[] = [];
+  private readonly lines: { ax: number; az: number; bx: number; bz: number; color: number; t: number; once?: boolean }[] = [];
   /** The aim reticle and the preview of where a field would drop. */
   aim: { x: number; z: number; on: boolean; drop: number; at?: DropAim } = { x: 0, z: 0, on: false, drop: -1 };
 
@@ -141,7 +144,9 @@ export class Marks {
     this.chains = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
     this.chains.frustumCulled = false;
     this.chains.renderOrder = 4;
-    this.root.add(this.ground.mesh, this.discs.mesh, this.rings.mesh, this.arcs.mesh, this.chains);
+    this.root.add(this.ground.mesh, this.discs.mesh, this.rings.mesh, this.arcs.mesh, this.chains, this.geese);
+    this.geese.frustumCulled = false;
+    this.geese.count = 0;
   }
 
   /** A field's ground with no line round it: only its own colour, thinning out over its last half metre; an enemy's is dark. */
@@ -173,7 +178,7 @@ export class Marks {
     if (a >= 0 && b >= 0) this.lines.push({ ax: view.x[a]!, az: view.z[a]!, bx: view.x[b]!, bz: view.z[b]!, color, t: 0 });
   }
 
-  update(view: RenderView, dt: number, elapsed: number, mage: { x: number; z: number }, shaped: boolean): void {
+  update(view: RenderView, dt: number, elapsed: number, mage: { x: number; z: number }, shaped: boolean, hud?: MageHud): void {
     this.ground.begin();
     this.discs.begin();
     this.rings.begin();
@@ -231,6 +236,36 @@ export class Marks {
         if (st & UNIT.FLEEING) this.rings.add(x, 0.07, z, r + 0.42, EMOTION_COLOR[2]!, 0.6);
       }
     }
+    // What the six spells have done to a body (the rest of it is in the registry's poses).
+    let geese = 0;
+    const spot = new Map<number, [number, number]>();
+    if (hud?.odd.length || hud?.links.length) {
+      const odd = new Map(hud.odd.map((o) => [o.id, o]));
+      for (let i = 0; i < view.count; i++) {
+        const id = view.id[i]!;
+        const x = view.x[i]!;
+        const z = view.z[i]!;
+        spot.set(id, [x, z]);
+        const o = odd.get(id);
+        if (!o) continue;
+        if (o.goose && geese < 24) {
+          const k = o.small ? 0.6 : 1.25;
+          tmpQ.setFromAxisAngle(UP, view.yaw[i]! + Math.sin(elapsed * 17 + id) * 0.12);
+          this.geese.setMatrixAt(geese++, tmpM.compose(tmpP.set(x, Math.abs(Math.sin(elapsed * 17 + id)) * 0.05, z), tmpQ, tmpS.setScalar(k)));
+        } else if (o.stone) this.rings.add(x, 0.08, z, 0.9 + o.tip * 0.5, EMOTION_COLOR[3]!, 0.9);
+        else if (o.unseen) this.rings.add(x, 0.08, z, 0.5 + 0.1 * Math.sin(elapsed * 6), EMOTION_COLOR[2]!, 0.8);
+      }
+      for (const l of hud.links) for (const id of l) if (spot.has(id)) this.rings.add(spot.get(id)![0], 0.08, spot.get(id)![1], 0.95, EMOTION_COLOR[5]!, 0.9);
+      for (const l of hud.links)
+        for (let k = 0; k + 1 < l.length + (l.length > 2 ? 1 : 0); k++) {
+          const a = spot.get(l[k]!);
+          const b = spot.get(l[(k + 1) % l.length]!);
+          // Drawn afresh each frame.
+          if (a && b) this.lines.push({ ax: a[0], az: a[1], bx: b[0], bz: b[1], color: EMOTION_COLOR[5]!, t: 0.1, once: true });
+        }
+    }
+    this.geese.count = geese;
+    this.geese.instanceMatrix.needsUpdate = true;
     // Field-drop range and the reticle.
     if (this.aim.on) {
       this.rings.add(mage.x, 0.04, mage.z, MAGE.fieldRange, 0xffffff, 0.08);
@@ -277,6 +312,7 @@ export class Marks {
       this.chainPos.set([l.ax, 0.9, l.az, l.bx, 0.9, l.bz], n * 6);
       this.chainCol.set([tmpC.r, tmpC.g, tmpC.b, tmpC.r, tmpC.g, tmpC.b], n * 6);
       n++;
+      if (l.once) this.lines.splice(k, 1);
     }
     const g = this.chains.geometry;
     g.setDrawRange(0, n * 2);

@@ -12,7 +12,7 @@ over a demo mage. Both pages run `src/mage/main.ts`.
 - `npm run dev`, then `/` or `/looks.html`; `npm run build:looks` writes
   `dist/looks/` with the models inlined.
 - `?look=today|ash|crypt|ink`, `?scale=`, `?msaa=0|4`, `?lights=n`; on the
-  study page also `?demo=0`.
+  study page also `?demo=1`.
 - `src/looks/styles.ts` holds each look as numbers. The figures, arena, rocks
   and stone texture are made in code (`sdf.ts`, `figures.ts`, `arena3d.ts`,
   `surfaces.ts`): no outside models or textures, so no licences to track.

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Wraithweave looks, playable</title>
-    <meta name="claude:search" content="A playable isometric mage arena that switches between four art styles while it runs: the current look, a grey misty one where only spells have colour, a candlelit crypt and an ink-outlined cartoon. Move with WASD, aim with the mouse, drop emotion fields and cast through them, or watch a demo mage fight." />
+    <meta name="claude:search" content="A playable isometric mage arena with six spells to try, staff and sword, that switches between four art styles while it runs: the current look, a grey misty one where only spells have colour, a candlelit crypt and an ink-outlined cartoon. Move with WASD, aim with the mouse, drop emotion fields and cast through them, or watch a demo mage fight." />
     <link rel="icon" href="data:," />
     <style>
       html, body { margin: 0; height: 100%; background: #07090c; color: #d7dde4; font: 12px/1.35 ui-sans-serif, system-ui, sans-serif; overflow: hidden; overscroll-behavior: none; }
@@ -53,6 +53,25 @@
       #mhelp th { text-align: left; padding: 2px 12px 2px 0; color: #e8edf2; white-space: nowrap; font-weight: 600; }
       #mhelp td { padding: 2px 0; color: #aeb8c3; }
       #mhelp p { color: #aeb8c3; margin: 10px 0 0; }
+      #msix { position: fixed; left: 12px; top: 10px; width: 292px; padding: 10px 12px 12px; background: rgba(10, 13, 18, .82); border: 1px solid #263040; border-radius: 8px; box-sizing: border-box; }
+      #msix h1 { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: #e8edf2; }
+      #msix .pair { display: flex; gap: 6px; margin-top: 8px; }
+      #msix button { flex: 1; min-height: 32px; background: #151b24; color: #d7dde4; border: 1px solid #2b3647; border-radius: 5px; font-size: 12px; font-weight: 600; font-family: inherit; cursor: pointer; }
+      #msix button:hover, #msix button:focus-visible { border-color: #9fc4dd; outline: none; }
+      #msix button.on { background: #dfe8ee; color: #10151b; border-color: #dfe8ee; }
+      #msix .spell { margin-top: 8px; padding: 7px 9px 8px; border: 1px solid #263040; border-radius: 6px; background: rgba(20, 26, 35, .7); line-height: 1.55; }
+      #msix .spell.ready { border-color: #f4f7fa; background: rgba(70, 84, 104, .72); }
+      #msix .nm { display: flex; justify-content: space-between; font-size: 13px; color: #f4f7fa; }
+      #msix .nm i { font-style: normal; font-size: 11px; color: #9fe8b0; }
+      #msix p { margin: 3px 0 0; color: #b6c0ca; line-height: 1.35; }
+      #msix kbd { font-size: 11px; font-weight: 600; font-family: inherit; padding: 1px 5px; border: 1px solid #4a586c; border-radius: 4px; color: #eef2f6; }
+      #msix .em { white-space: nowrap; font-weight: 600; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--c) 30%, #0c1016); color: #fff; }
+      #msix .em b { margin-right: 4px; opacity: .8; }
+      #msix.off #msixList, #msix.off .pair:first-of-type { display: none; }
+      #mbanner { position: fixed; left: 0; right: 0; top: 24%; text-align: center; pointer-events: none !important; opacity: 0; font: 700 34px/1.1 ui-sans-serif, system-ui, sans-serif; color: #fff; text-shadow: 0 0 18px var(--c), 0 0 5px var(--c), 0 2px 3px #000; }
+      #mbanner.show { animation: named 1.5s ease-out; }
+      @keyframes named { 0% { opacity: 0; transform: scale(.85); } 12% { opacity: 1; transform: none; } 65% { opacity: 1; } 100% { opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) { @keyframes named { 0%, 70% { opacity: 1; } 100% { opacity: 0; } } }
       #looks { position: fixed; left: 0; right: 0; top: 0; z-index: 3; padding: 12px 12px 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; pointer-events: none; }
       #looks button { pointer-events: auto; min-height: 44px; background: rgba(10, 13, 18, .84); color: #d7dde4; border: 1px solid #2b3647; border-radius: 6px; padding: 8px 14px; font: 600 13px/1.2 ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
       #looks button:hover, #looks button:focus-visible { border-color: #9fc4dd; outline: none; }
@@ -61,7 +80,9 @@
       body:not(.demo) #demoNote span { display: none; }
       .demo #hud { display: none; }
       #mpanel { top: 78px; }
-      #mhelp { top: 78px; }
+      #mhelp { top: 78px; left: 316px; z-index: 4; }
+      #msix { top: 78px; }
+      @media (max-height: 760px) { #msix { font-size: 11px; } #msix p { display: none; } #msix .spell { margin-top: 6px; padding: 5px 8px; } }
       @media (max-width: 860px) { #mside { display: none; } }
       [hidden] { display: none !important; }
     </style>
@@ -71,7 +92,7 @@
     <div id="loading">building the arena, a few seconds</div>
     <div id="hud"></div>
     <div id="looks" role="group" aria-label="Look">
-      <button data-look="today">Today</button><button data-look="ash">Ash and emotion</button><button data-look="crypt">Candlelit crypt</button><button data-look="ink">Ink and colour</button><button id="turn">Turn camera</button><button id="play">Play it yourself</button>
+      <button data-look="today">Today</button><button data-look="ash">Ash and emotion</button><button data-look="crypt">Candlelit crypt</button><button data-look="ink">Ink and colour</button><button id="turn">Turn camera</button><button id="play">Watch the demo</button>
       <p id="demoNote"><span>A demo mage is fighting. Press any key or click the arena to take over. </span><b id="perf"></b></p>
     </div>
     <script type="module" src="/src/mage/main.ts"></script>

@@ -79,7 +79,7 @@ try {
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
   // ?caster=0: the enemy keeps its bolts but drops no fields on the mage, so counts stay ours.
-  await page.goto(`http://127.0.0.1:${port}${SUB}index.html?seed=7&caster=0`);
+  await page.goto(`http://127.0.0.1:${port}${SUB}index.html?seed=7&caster=0&six=0`);
   await page.waitForFunction(() => (window.__mage?.frames ?? 0) > 20, null, { timeout: 90_000 });
   const mage = () => page.evaluate(() => JSON.parse(JSON.stringify({ frames: window.__mage.frames, drawCalls: window.__mage.drawCalls, yaw: window.__mage.yaw, mage: window.__mage.mage, hud: window.__mage.hud })));
   const count = (h, prefix) => Object.entries(h?.counts ?? {}).filter(([k]) => k.startsWith(prefix)).reduce((a, [, n]) => a + n, 0);

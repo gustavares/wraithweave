@@ -67,6 +67,30 @@ export function spiritGeometry(): THREE.BufferGeometry {
   return merge([body, arm(1), arm(-1)]);
 }
 
+/** A goose (the Goose spell), for the plain drawing: white all over, so its shape does the work. */
+export function gooseGeometry(): THREE.BufferGeometry {
+  const ball = (x: number, y: number, z: number, sx: number, sy: number, sz: number) => {
+    const g = new THREE.SphereGeometry(1, 12, 8);
+    g.scale(sx, sy, sz);
+    g.translate(x, y, z);
+    return g;
+  };
+  const neck = new THREE.CylinderGeometry(0.06, 0.1, 0.72, 8);
+  neck.translate(0, 0.96, 0.28);
+  const beak = new THREE.ConeGeometry(0.06, 0.24, 6);
+  beak.rotateX(Math.PI / 2);
+  beak.translate(0, 1.28, 0.54);
+  const tail = new THREE.ConeGeometry(0.13, 0.4, 6);
+  tail.rotateX(-Math.PI / 2.6);
+  tail.translate(0, 0.66, -0.45);
+  const leg = (s: number) => {
+    const g = new THREE.CylinderGeometry(0.03, 0.03, 0.36, 5);
+    g.translate(s * 0.1, 0.18, 0);
+    return g;
+  };
+  return merge([ball(0, 0.54, 0, 0.27, 0.25, 0.42), ball(0, 1.29, 0.34, 0.1, 0.1, 0.13), neck, beak, tail, leg(1), leg(-1)]);
+}
+
 /** The spirits' look: pale, see-through and faintly lit. The instance tint sets the colour. */
 export function spiritMaterial(): THREE.Material {
   return new THREE.MeshStandardMaterial({

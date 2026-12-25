@@ -50,7 +50,7 @@ const part = (name: string, pivot: RGB, blobs: Blob[], min: RGB, max: RGB, cell 
 });
 
 /* -------------------------------------------------------------- mage */
-export function mageKit(robe = 0x3b4a86, trim = 0xc9a55a, mantle = 0x24305e, fine = 0.027): FigureKit {
+export function mageKit(robe = 0x3b4a86, trim = 0xc9a55a, mantle = 0x24305e, fine = 0.027, sword = false): FigureKit {
   const R = rgb(robe), T = rgb(trim), M = rgb(mantle), skin = rgb(0x120e14), wood = rgb(0x5b4128), leather = rgb(0x4a3020);
   const robePaint = (_x: number, y: number, z: number): RGB => {
     if (y < 0.1) return y < 0.03 ? mixRgb(T, skin, 0.35) : T;
@@ -79,7 +79,15 @@ export function mageKit(robe = 0x3b4a86, trim = 0xc9a55a, mantle = 0x24305e, fin
     { f: sphere(hand[0], hand[1], hand[2] + 0.02, 0.055), c: rgb(0x9a7a62), k: 0.02 }
   ];
   const hr: RGB = [-0.36, 1.02, 0.27], hl: RGB = [0.33, 1.0, 0.26];
-  const armR = part('armR', [-0.2, 1.33, 0], [
+  const steel = rgb(0xc4ccd6);
+  const armR = sword ? part('armR', [-0.2, 1.33, 0], [
+    ...sleeve(-1, hr),
+    // A long blade held out ahead, point up.
+    { f: at(box(0, 0, 0.66, 0.016, 0.078, 0.64, 0.01), hr[0], hr[1], hr[2] + 0.12, 0.12, -0.62), c: steel, glow: 0.25 },
+    { f: at(cone([0, 0, 1.27], [0, 0, 1.52], 0.06, 0.004), hr[0], hr[1], hr[2] + 0.12, 0.12, -0.62), c: steel, k: 0.02, glow: 0.25 },
+    { f: at(box(0, 0, 0.02, 0.03, 0.2, 0.03, 0.02), hr[0], hr[1], hr[2] + 0.12, 0.12, -0.62), c: T },
+    { f: at(cone([0, 0, -0.24], [0, 0, 0], 0.03, 0.028), hr[0], hr[1], hr[2] + 0.12, 0.12, -0.62), c: leather }
+  ], [-0.75, 0.55, -0.35], [0.05, 2.15, 1.75], fine) : part('armR', [-0.2, 1.33, 0], [
     ...sleeve(-1, hr),
     { f: rough(chain([[hr[0], 0.02, hr[2] + 0.03, 0.022], [hr[0] + 0.012, 0.9, hr[2] + 0.02, 0.026], [hr[0] - 0.01, 1.72, hr[2] + 0.03, 0.03]]), 0.02, 14, 2), c: wood },
     // Two horns of wood holding the light.
@@ -104,7 +112,7 @@ export function mageKit(robe = 0x3b4a86, trim = 0xc9a55a, mantle = 0x24305e, fin
     glows: [
       { on: 'body', at: [-0.045, 1.56, 0.145], r: 0.019, kind: 'eye' },
       { on: 'body', at: [0.045, 1.56, 0.145], r: 0.019, kind: 'eye' },
-      { on: 'armR', at: [hr[0] - 0.01, 1.89, hr[2] + 0.03], r: 0.068, kind: 'gem' }
+      { on: 'armR', at: sword ? [hr[0] + 0.02, 1.1, hr[2] + 0.18] : [hr[0] - 0.01, 1.89, hr[2] + 0.03], r: 0.068, kind: 'gem' }
     ],
     height: 2.1
   };
@@ -231,6 +239,35 @@ export function beastKit(): FigureKit {
   };
 }
 
+/* ------------------------------------------------------------- goose */
+/** What the Goose spell makes of anybody: bigger than life, and cross. */
+export function gooseKit(): FigureKit {
+  const white = rgb(0xf4f1e6), shade = rgb(0xb9b6aa), orange = rgb(0xe8842a), dark = rgb(0x14110f);
+  const down = (_x: number, y: number, z: number): RGB => mixRgb(white, shade, 0.7 * smooth(0.55, 0.3, y) + 0.3 * smooth(-0.1, -0.5, z));
+  const body = part('body', [0, 0.5, 0], [
+    { f: rough(ellipsoid(0, 0.52, -0.02, 0.25, 0.23, 0.38), 0.02, 14, 2), c: down },
+    { f: cone([0, 0.56, -0.28], [0, 0.72, -0.62], 0.13, 0.02), c: down, k: 0.1 },
+    { f: ellipsoid(0, 0.5, 0.2, 0.19, 0.2, 0.18), c: down, k: 0.1 }
+  ], [-0.34, 0.2, -0.72], [0.34, 0.86, 0.46], 0.026);
+  const head = part('head', [0, 0.6, 0.22], [
+    { f: chain([[0, 0.58, 0.2, 0.12], [0, 0.82, 0.3, 0.075], [0, 1.08, 0.26, 0.062], [0, 1.24, 0.3, 0.07]]), c: white },
+    { f: ellipsoid(0, 1.27, 0.35, 0.09, 0.085, 0.115), c: white, k: 0.05 },
+    { f: cone([0, 1.27, 0.43], [0, 1.24, 0.62], 0.052, 0.018), c: orange, k: 0.015 },
+    { f: cone([0, 1.215, 0.43], [0, 1.16, 0.57], 0.035, 0.012), c: orange, k: 0.01 },
+    { f: sphere(-0.072, 1.3, 0.38, 0.02), c: dark },
+    { f: sphere(0.072, 1.3, 0.38, 0.02), c: dark }
+  ], [-0.18, 0.42, 0.06], [0.18, 1.42, 0.68], 0.02);
+  const wing = (s: number): Part => part(s < 0 ? 'armR' : 'armL', [s * 0.2, 0.64, 0.08], [
+    { f: ellipsoid(s * 0.27, 0.56, -0.06, 0.05, 0.16, 0.3), c: down },
+    { f: cone([s * 0.27, 0.56, -0.28], [s * 0.26, 0.6, -0.52], 0.09, 0.015), c: shade, k: 0.06 }
+  ], [Math.min(s * 0.14, s * 0.38), 0.32, -0.58], [Math.max(s * 0.14, s * 0.38), 0.78, 0.3], 0.026);
+  const leg = (s: number): Part => part(s < 0 ? 'legR' : 'legL', [s * 0.1, 0.34, 0], [
+    { f: chain([[s * 0.1, 0.36, 0, 0.04], [s * 0.11, 0.06, 0, 0.024]]), c: orange },
+    { f: ellipsoid(s * 0.11, 0.03, 0.07, 0.075, 0.022, 0.11), c: orange, k: 0.02 }
+  ], [s * 0.11 - 0.12, 0, -0.08], [s * 0.11 + 0.12, 0.42, 0.22], 0.02);
+  return { parts: [body, head, wing(-1), wing(1), leg(-1), leg(1)], glows: [], height: 1.4 };
+}
+
 /* ------------------------------------------------------------- demon */
 export function demonKit(): FigureKit {
   const hide = rgb(0x4a211d), char = rgb(0x1a0f0e), horn = rgb(0x2a241f), bone = rgb(0xb09a7c);
@@ -322,10 +359,20 @@ export function hunterKit(): FigureKit {
 /* ------------------------------------------------------------ motion */
 const S = Math.sin;
 /** Pose a figure's parts. `kind` picks the gait. */
-export function pose(kind: 'robe' | 'spirit' | 'beast' | 'demon' | 'hunter', n: Nodes, p: Pose): void {
+export function pose(kind: 'robe' | 'spirit' | 'beast' | 'demon' | 'hunter' | 'goose', n: Nodes, p: Pose): void {
   const w = p.walk, t = p.t + p.seed * 7;
   const step = t * 9;
   const b = n.body!;
+  if (kind === 'goose') {
+    // A waddle, the neck stretched out low at whoever it is after, wings up when it bites.
+    const g = t * 17, flap = p.swing * 1.5 + w * 0.35 + Math.abs(S(t * 21)) * (0.25 * w + 0.9 * p.swing);
+    n.legR!.rotation.x = S(g) * 0.75 * w; n.legL!.rotation.x = -S(g) * 0.75 * w;
+    b.rotation.set(0.06 * w, 0, S(g) * 0.13 * w);
+    b.position.y = b.userData.y + Math.abs(S(g)) * 0.04 * w;
+    n.head!.rotation.set(0.2 + 0.4 * w + p.swing * 0.55 + S(t * 2.3) * 0.08, S(t * 1.3) * 0.35 * (1 - w), 0);
+    n.armR!.rotation.set(0, 0, -flap); n.armL!.rotation.set(0, 0, flap);
+    return;
+  }
   if (kind === 'beast') {
     const g = t * 15;
     const leg = (name: string, ph: number) => (n[name]!.rotation.x = S(g + ph) * 0.85 * w);

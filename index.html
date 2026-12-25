@@ -52,6 +52,27 @@
       #mhelp th { text-align: left; padding: 2px 12px 2px 0; color: #e8edf2; white-space: nowrap; font-weight: 600; }
       #mhelp td { padding: 2px 0; color: #aeb8c3; }
       #mhelp p { color: #aeb8c3; margin: 10px 0 0; }
+      #msix { position: fixed; left: 12px; top: 10px; width: 292px; padding: 10px 12px 12px; background: rgba(10, 13, 18, .82); border: 1px solid #263040; border-radius: 8px; box-sizing: border-box; }
+      #msix h1 { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: #e8edf2; }
+      #msix .pair { display: flex; gap: 6px; margin-top: 8px; }
+      #msix button { flex: 1; min-height: 32px; background: #151b24; color: #d7dde4; border: 1px solid #2b3647; border-radius: 5px; font-size: 12px; font-weight: 600; font-family: inherit; cursor: pointer; }
+      #msix button:hover, #msix button:focus-visible { border-color: #9fc4dd; outline: none; }
+      #msix button.on { background: #dfe8ee; color: #10151b; border-color: #dfe8ee; }
+      #msix .spell { margin-top: 8px; padding: 7px 9px 8px; border: 1px solid #263040; border-radius: 6px; background: rgba(20, 26, 35, .7); line-height: 1.55; }
+      #msix .spell.ready { border-color: #f4f7fa; background: rgba(70, 84, 104, .72); }
+      #msix .nm { display: flex; justify-content: space-between; font-size: 13px; color: #f4f7fa; }
+      #msix .nm i { font-style: normal; font-size: 11px; color: #9fe8b0; }
+      #msix p { margin: 3px 0 0; color: #b6c0ca; line-height: 1.35; }
+      #msix kbd { font-size: 11px; font-weight: 600; font-family: inherit; padding: 1px 5px; border: 1px solid #4a586c; border-radius: 4px; color: #eef2f6; }
+      #msix .em { white-space: nowrap; font-weight: 600; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--c) 30%, #0c1016); color: #fff; }
+      #msix .em b { margin-right: 4px; opacity: .8; }
+      #msix.off #msixList, #msix.off .pair:first-of-type { display: none; }
+      #mbanner { position: fixed; left: 0; right: 0; top: 24%; text-align: center; pointer-events: none !important; opacity: 0; font: 700 34px/1.1 ui-sans-serif, system-ui, sans-serif; color: #fff; text-shadow: 0 0 18px var(--c), 0 0 5px var(--c), 0 2px 3px #000; }
+      #mbanner.show { animation: named 1.5s ease-out; }
+      @keyframes named { 0% { opacity: 0; transform: scale(.85); } 12% { opacity: 1; transform: none; } 65% { opacity: 1; } 100% { opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) { @keyframes named { 0%, 70% { opacity: 1; } 100% { opacity: 0; } } }
+      #mhelp { left: 316px; z-index: 4; }
+      @media (max-height: 700px) { #msix { font-size: 11px; } #msix p { display: none; } }
       [hidden] { display: none !important; }
     </style>
   </head>

@@ -35,6 +35,7 @@ import {
   type EnemySet,
   type Emotion
 } from './sim/config.js';
+import { SIX_LOADOUT, type CarriedWeapon, type SixId } from './sim/six.js';
 import { MageFactory, type MageCommand, type MageHud, type MageWorld } from './sim/game.js';
 import { Hud } from './client/hud.js';
 import { MageInput } from './client/input.js';
@@ -83,7 +84,11 @@ let loadout = storedLoadout();
 const areaShapes = params.get('shapes') !== '0';
 let casterFields = study ? params.get('caster') === '1' : params.get('caster') !== '0';
 /** Which enemies stand in the arena (?enemies=beasts|unquiet|demons|sorcerers|hunters|mix). */
-let enemies: EnemySet = (ENEMY_SETS as readonly string[]).includes(params.get('enemies') ?? '') ? (params.get('enemies') as EnemySet) : study ? 'mix' : 'training';
+let enemies: EnemySet = (ENEMY_SETS as readonly string[]).includes(params.get('enemies') ?? '') ? (params.get('enemies') as EnemySet) : params.get('six') === '0' ? (study ? 'mix' : 'training') : 'row';
+/** The six test spells (sim/six.ts): on unless ?six=0, starting with ?weapon=staff|sword. */
+let six = params.get('six') !== '0';
+let weapon: CarriedWeapon = params.get('weapon') === 'sword' ? 'sword' : 'staff';
+if (six) loadout = [...SIX_LOADOUT[weapon]];
 
 /* ----------------------------------------------------------------- sim */
 const seed = Number(params.get('seed') ?? hashSeed('mage', Date.now()));
@@ -97,6 +102,11 @@ function startRun(): void {
   send('casterFields', { on: casterFields });
   send('shapes', { on: areaShapes });
   if (enemies !== 'training') send('spawn', { set: enemies });
+  sendSix();
+}
+function sendSix(): void {
+  send('six', { on: six });
+  if (six) send('weapon', { weapon });
 }
 startRun();
 
@@ -154,8 +164,19 @@ reg.registerHero('ally', { model: model.player, maxInstances: 1, animation: { cl
 // Training dummies as Unquiet spirits and the enemy caster as a dark sorcerer
 // (two of the five enemy families, Gus 2026-12-18): code-made placeholders
 // (client/figures.ts) until forge makes real models.
+/** Bodies the six spells have changed (the HUD says which): a goose is drawn by marks.ts, the tiny are half as big. */
+const odd = new Map<number, MageHud['odd'][number]>();
 const popOnHit = (v: RenderView, i: number, out: { scale: number }) => {
+  const o = odd.get(v.id[i]!);
+  if (o) out.scale *= o.goose || o.unseen ? 0 : o.small ? 0.5 : 1;
   if (v.state[i]! & UNIT.HIT) out.scale *= 1.08;
+};
+const STONE = new THREE.Color(0x9aa0a8);
+/** Grey when it is a statue. */
+const orStone = (color: number) => (v: RenderView, i: number, out: THREE.Color): boolean => {
+  if (odd.get(v.id[i]!)?.stone) out.copy(STONE);
+  else out.set(color);
+  return true;
 };
 reg.register('dummy', {
   geometry: spiritGeometry(),
@@ -164,16 +185,13 @@ reg.register('dummy', {
   yOffset: 0.3,
   bob: 0.08,
   bobStyle: 'hover',
-  maxInstances: 4,
-  // One colour for now: the sim gives the dummies no emotion yet (the Unquiet's rule).
-  tint: (_v, _i, out) => {
-    out.set(SPIRIT_COLOR);
-    return true;
-  },
+  maxInstances: 24,
+  // One colour: the sim gives the dummies no emotion (the Unquiet's rule).
+  tint: orStone(SPIRIT_COLOR),
   pose: popOnHit,
   hpBar: true
 });
-reg.register('caster', { geometry: sorcererGeometry(), color: SORCERER_COLOR, forward: '+Z', yOffset: 0, maxInstances: 4, pose: popOnHit, hpBar: true });
+reg.register('caster', { geometry: sorcererGeometry(), color: SORCERER_COLOR, tint: orStone(SORCERER_COLOR), forward: '+Z', yOffset: 0, maxInstances: 12, pose: popOnHit, hpBar: true });
 // The other families (Gus, 2026-12-18), code-made placeholders too.
 const frenzyRed = new THREE.Color(EMOTION_COLOR[1]!);
 const glowWhite = new THREE.Color(0xffffff);
@@ -186,9 +204,10 @@ reg.register('spirit', {
   yOffset: 0.3,
   bob: 0.08,
   bobStyle: 'hover',
-  maxInstances: 8,
+  maxInstances: 24,
   tint: (v, i, out) => {
     out.set(EMOTION_COLOR[spiritEmo.get(v.id[i]!) ?? 0] ?? SPIRIT_COLOR).lerp(glowWhite, 0.25);
+    if (odd.get(v.id[i]!)?.stone) out.copy(STONE);
     return true;
   },
   pose: popOnHit,
@@ -198,18 +217,19 @@ reg.register('beast', {
   geometry: beastGeometry(),
   color: BEAST_COLOR,
   forward: '+Z',
-  maxInstances: 8,
+  maxInstances: 24,
   tint: (v, i, out) => {
     out.set(BEAST_COLOR);
     if (v.state[i]! & UNIT.MARK) out.lerp(frenzyRed, 0.55);
+    if (odd.get(v.id[i]!)?.stone) out.copy(STONE);
     return true;
   },
   pose: popOnHit,
   hpBar: true
 });
-reg.register('demon', { geometry: demonGeometry(), color: DEMON_COLOR, forward: '+Z', maxInstances: 4, pose: popOnHit, hpBar: true });
+reg.register('demon', { geometry: demonGeometry(), color: DEMON_COLOR, tint: orStone(DEMON_COLOR), forward: '+Z', maxInstances: 12, pose: popOnHit, hpBar: true });
 reg.register('boss', { geometry: demonGeometry(), color: DEMON_COLOR, forward: '+Z', scale: 1.5, maxInstances: 2, pose: popOnHit, hpBar: true });
-reg.register('hunter', { geometry: hunterGeometry(), color: HUNTER_COLOR, forward: '+Z', maxInstances: 6, pose: popOnHit, hpBar: true });
+reg.register('hunter', { geometry: hunterGeometry(), color: HUNTER_COLOR, tint: orStone(HUNTER_COLOR), forward: '+Z', maxInstances: 12, pose: popOnHit, hpBar: true });
 reg.register('stone', {
   geometry: stoneGeometry(),
   color: 0x6f6a62,
@@ -244,6 +264,15 @@ const emoTint = (v: RenderView, i: number, out: THREE.Color) => {
 reg.register('bolt', { geometry: new THREE.SphereGeometry(0.16, 12, 8), emissive: true, yOffset: 0.9, maxInstances: 64, tint: emoTint, faceYaw: false });
 reg.register('orb', { geometry: new THREE.IcosahedronGeometry(0.34, 1), emissive: true, yOffset: 0.9, maxInstances: 32, tint: emoTint, bob: 0.06, bobStyle: 'hover' });
 reg.register('weapon', { geometry: new THREE.OctahedronGeometry(0.4, 0), emissive: true, yOffset: 0.9, maxInstances: 8, tint: emoTint, forward: '+Z' });
+// The sword's slash: a thin crescent across its path (its radius is half its width).
+{
+  const half = MAGE.six.slash.half;
+  const g = new THREE.RingGeometry(half * 1.35, half * 1.6, 24, 1, Math.PI / 2 - 0.75, 1.5);
+  g.translate(0, -half * 1.35, 0);
+  g.rotateX(-Math.PI / 2);
+  g.rotateY(Math.PI);
+  reg.register('slash', { geometry: g, emissive: true, yOffset: 0.9, maxInstances: 16, tint: emoTint, forward: '+Z' });
+}
 reg.register('wall', {
   geometry: new THREE.BoxGeometry(MAGE.wallThick, 1.3, MAGE.wallLength),
   forward: '+Z',
@@ -341,12 +370,26 @@ const hud = new Hud(document.getElementById('hud')!, {
       /* storage off */
     }
   },
+  setSix: (on) => {
+    six = on;
+    loadout = on ? [...SIX_LOADOUT[weapon]] : storedLoadout();
+    if (!on) send('loadout', { fields: loadout });
+    sendSix();
+  },
+  setWeapon,
   setEnemies: (set) => {
     enemies = set;
     send('spawn', { set });
   },
   restart
 });
+
+function setWeapon(w: CarriedWeapon): void {
+  if (!six) return;
+  weapon = w;
+  loadout = [...SIX_LOADOUT[w]];
+  send('weapon', { weapon: w });
+}
 
 function restart(): void {
   host.restart(seed + host.tick + 1);
@@ -384,12 +427,14 @@ const input = new MageInput({
   zoom: (f) => rig.zoomBy(f),
   restart,
   toggleHelp: () => hud.toggleHelp(),
+  swapWeapon: () => setWeapon(weapon === 'staff' ? 'sword' : 'staff'),
   recover: () => (host.state as MageHud | undefined)?.recover ?? 0
 });
 
 /* ------------------------------------------------------------------ fx */
 let lastView: RenderView | null = null;
 function onFx(type: string, data: unknown): void {
+  if (type === 'spell') hud.named((data as { id: SixId }).id);
   if (show) {
     show.event(type, data);
     return;
@@ -414,7 +459,8 @@ function covers(wx: number, wz: number): boolean {
 }
 
 /* ---------------------------------------------------------------- demo */
-const demo = new Demo(send, study && params.get('demo') !== '0');
+// The page opens on the six spells; the demo is on its button (or ?demo=1), and fights with the rules from before them.
+const demo = new Demo(send, study && (params.get('demo') === '1' || (!six && params.get('demo') !== '0')));
 const playButton = document.getElementById('play');
 const stopDemo = (): void => {
   if (!demo.on) return;
@@ -422,6 +468,7 @@ const stopDemo = (): void => {
   document.body.classList.remove('demo');
   // The demo brings its own fields; you get yours.
   send('loadout', { fields: loadout });
+  sendSix();
   if (playButton) playButton.textContent = 'Watch the demo';
 };
 if (demo.on) document.body.classList.add('demo');
@@ -437,6 +484,7 @@ playButton?.addEventListener('click', () => {
   if (demo.on) stopDemo();
   else {
     demo.on = true;
+    send('six', { on: false });
     document.body.classList.add('demo');
     playButton.textContent = 'Play it yourself';
   }
@@ -487,6 +535,8 @@ function frame(now: number): void {
   hud.setPad(input.device === 'pad');
   hud.update(h);
   if (h) for (const f of h.foes) if (f.family === 'unquiet') spiritEmo.set(f.id, f.emo);
+  odd.clear();
+  if (h) for (const o of h.odd) odd.set(o.id, o);
   if (show) {
     for (const e of events) if (e.kind === 'burst') show.burst(e.x, e.z, e.color, e.count);
     renderer.consumeEvents(events.filter((e) => e.kind !== 'burst'));
@@ -518,7 +568,7 @@ function frame(now: number): void {
         const yaw = view.yaw[i]!;
         halos.add(x - Math.cos(yaw) * 0.46 + Math.sin(yaw) * 0.2, 2.36, z + Math.sin(yaw) * 0.46 + Math.cos(yaw) * 0.2, 0.8, glow.set(0x9a6bff), 0.7);
       }
-    } else if (a === MA.bolt || a === MA.orb || a === MA.weapon) {
+    } else if (a === MA.bolt || a === MA.orb || a === MA.weapon || a === MA.slash) {
       halos.add(x, 0.9, z, a === MA.orb ? 1.6 : 1.1, glow.set(EMOTION_COLOR[view.state[i]! & 0x0f]!), 0.9);
     } else if (a === MA.field) {
       halos.add(x, 0.2, z, 1.2, glow.set(EMOTION_COLOR[view.state[i]! & 0x0f]!), view.team[i] === TEAM.neutral ? 0.35 : 0.5);
@@ -544,7 +594,7 @@ function frame(now: number): void {
   marks.aim.drop = input.dropping >= 0 ? (loadout[input.dropping] ?? -1) : -1;
   marks.aim.at = input.dropAt ?? undefined;
   areas.begin();
-  marks.update(view, dt, elapsed, { x: mageX, z: mageZ }, areaShapes);
+  marks.update(view, dt, elapsed, { x: mageX, z: mageZ }, areaShapes, h);
   if (show) {
     const aim = demo.on ? demo.aim : marks.aim;
     show.update(view, h, dt, elapsed, { mageX, mageZ, viewX, viewZ, camX: rig.target.x, camZ: rig.target.z, aim });

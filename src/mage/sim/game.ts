@@ -40,6 +40,7 @@ import {
   type MageArchetype,
   FIELD
 } from './config.js';
+import { SIX_LOADOUT, sixOf, sixSpell, type CarriedWeapon, type SixId } from './six.js';
 import { CHANCES, fieldYaw, placeField, shapeEdge, shapeOfField, wayOut, readYaw, type FieldShape } from './shapes.js';
 
 /* ================================================================= types */
@@ -58,7 +59,11 @@ export type MageCommand =
   | Command<'casterFields', { on: boolean }>
   /** Rage and Grief in their own shapes (the default), or every field a circle: to compare the two while playing. */
   | Command<'shapes', { on: boolean }>
-  | Command<'spawn', { set: EnemySet }>;
+  | Command<'spawn', { set: EnemySet }>
+  /** The weapon you carry (six.ts): it brings the three areas its spells need. */
+  | Command<'weapon', { weapon: CarriedWeapon }>
+  /** Areas turn six casts into spells of their own, or everything casts as before. */
+  | Command<'six', { on: boolean }>;
 
 /** 'foe' is an enemy of a family set: it moves, attacks and falls for good. */
 type Role = 'mage' | 'ally' | 'dummy' | 'caster' | 'foe';
@@ -140,6 +145,21 @@ export interface Unit extends EntityBase {
   mark: boolean;
   /** Fell for good (a foe): left out of everything until it is removed at the end of the tick. */
   gone: boolean;
+  /* the six test spells (six.ts), seconds left each */
+  goose: number;
+  stone: number;
+  /** A statue going over: time left, the way, and who it has hit. */
+  tipT: number;
+  tipX: number;
+  tipZ: number;
+  tipHit: number[];
+  linkT: number;
+  linkId: number;
+  /** Chopped in three: this one, or (copyOf) one of its two others. */
+  small: number;
+  copyOf: number;
+  /** Nobody sees it. */
+  unseen: number;
 }
 
 /** A demon's name stone: walk up to it to learn the name. */
@@ -159,13 +179,15 @@ export interface Field extends EntityBase {
   permanent: boolean;
   /** Taken once with Envy: it cannot be taken back. */
   stolen: boolean;
+  /** An Echo chamber (six.ts). */
+  echo?: boolean;
   /** The ground it covers, when that is not a circle. */
   shape?: FieldShape;
 }
 
 interface Shot extends EntityBase {
   kind: 'shot';
-  shape: 'bolt' | 'orb' | 'weapon';
+  shape: 'bolt' | 'orb' | 'weapon' | 'slash';
   owner: number;
   vx: number;
   vz: number;
@@ -177,6 +199,10 @@ interface Shot extends EntityBase {
   mul: number;
   /** For a thrown weapon: which weapon. */
   weapon: Emotion;
+  /** A slash: who it has cut, the link it ties, and whether its spell has been named. */
+  cut?: number[];
+  link?: number;
+  told?: boolean;
 }
 
 interface WallE extends EntityBase {
@@ -236,6 +262,12 @@ export interface MageHud {
   set: EnemySet;
   foes: FoeHud[];
   waveIn: number;
+  /** The six test spells: on or not, the weapon carried, which are ready where you aim and stand, and how often each worked. */
+  six: { on: boolean; weapon: CarriedWeapon; ready: SixId[]; done: Partial<Record<SixId, number>> };
+  /** Bodies one of the six has changed: a goose, a statue (and how far it has gone over), tiny, or unseen. */
+  odd: { id: number; goose: boolean; stone: number; tip: number; tipYaw: number; small: boolean; unseen: boolean }[];
+  /** Who is linked to whom. */
+  links: number[][];
 }
 
 export interface FoeHud {
@@ -280,6 +312,12 @@ export interface MageState {
   log: string[];
   counts: Record<string, number>;
   hudT: number;
+  six: boolean;
+  weapon: CarriedWeapon;
+  done: Partial<Record<SixId, number>>;
+  linkSeq: number;
+  /** Passing something on along a link: it goes no further. */
+  sharing: boolean;
 }
 
 export type MageWorld = World<MageState, MageCommand>;
@@ -344,7 +382,18 @@ function newUnit(role: Role, x: number, z: number): Omit<Unit, keyof EntityBase>
     fieldT: 0,
     fieldIds: [],
     mark: false,
-    gone: false
+    gone: false,
+    goose: 0,
+    stone: 0,
+    tipT: 0,
+    tipX: 0,
+    tipZ: 0,
+    tipHit: [],
+    linkT: 0,
+    linkId: 0,
+    small: 0,
+    copyOf: 0,
+    unseen: 0
   };
 }
 
@@ -386,7 +435,12 @@ export function createMageWorld(seed: number, loadout: readonly Emotion[] = DEFA
     wardT: 0,
     log: [],
     counts: {},
-    hudT: 0
+    hudT: 0,
+    six: false,
+    weapon: 'staff',
+    done: {},
+    linkSeq: 0,
+    sharing: false
   };
   const world: MageWorld = new World<MageState, MageCommand>({ seed, archetypes: MAGE_ARCHETYPES, state, capacity: 256 });
   const s = ARENA_SPOTS;
@@ -439,6 +493,14 @@ export function spawnSet(world: MageWorld, set: EnemySet): void {
     st.casterBolt = MAGE.casterBoltEvery;
     st.casterField = MAGE.casterFieldEvery;
     giveWards(world);
+    return;
+  }
+  if (set === 'row') {
+    for (const d of ARENA_SPOTS.row) {
+      const u = addUnit(world, 'dummy', 'dummy', d.x, d.z, TEAM.enemies, MAGE.dummyHp, MAGE.dummyRadius);
+      store.yaw[u.slot] = -Math.PI / 2;
+      st.dummies.push(u.id);
+    }
     return;
   }
   for (const spot of ENEMY_SPOTS[set]) addFoe(world, spot);
@@ -686,6 +748,7 @@ function hurt(world: MageWorld, target: Unit, amount: number, srcTeam: number, a
   target.lastHurt = world.time;
   target.hitFlash = 0.12;
   if (!quiet) world.emit({ kind: 'text', x: st.x[ts]!, z: st.z[ts]!, text: String(Math.round(dmg)), color: 0xffe2c0 });
+  passOn(world, target, (v) => hurt(world, v, dmg, srcTeam, undefined, quiet));
   if (st.hp[ts]! <= 0) down(world, target);
   return dmg;
 }
@@ -693,6 +756,11 @@ function hurt(world: MageWorld, target: Unit, amount: number, srcTeam: number, a
 function down(world: MageWorld, u: Unit): void {
   const st = world.store;
   const s = u.slot;
+  if (u.copyOf || (u.small > 0 && pieces(world, u).length)) {
+    losePiece(world, u);
+    return;
+  }
+  if (u.small > 0) joinUp(world, u);
   if (u.role === 'foe') {
     fall(world, u);
     return;
@@ -735,6 +803,13 @@ function addShield(u: Unit, amount: number, cap = Infinity): void {
 
 function knock(world: MageWorld, u: Unit, fromX: number, fromZ: number, distance: number): void {
   const st = world.store;
+  const byX = st.x[u.slot]! - fromX;
+  const byZ = st.z[u.slot]! - fromZ;
+  passOn(world, u, (v) => knock(world, v, st.x[v.slot]! - byX, st.z[v.slot]! - byZ, distance));
+  if (u.stone > 0) {
+    topple(world, u, byX, byZ);
+    return;
+  }
   if (u.role === 'caster') distance *= 0.5;
   let dx = st.x[u.slot]! - fromX;
   let dz = st.z[u.slot]! - fromZ;
@@ -750,6 +825,12 @@ function knock(world: MageWorld, u: Unit, fromX: number, fromZ: number, distance
   u.knockVx = (dx * dist) / MAGE.knockTime;
   u.knockVz = (dz * dist) / MAGE.knockTime;
   u.knockT = MAGE.knockTime;
+}
+
+/** Slow, passed on along a link. */
+function slowAll(world: MageWorld, u: Unit, amt: number, t: number): void {
+  passOn(world, u, (v) => slow(v, amt, t));
+  slow(u, amt, t);
 }
 
 function slow(u: Unit, amt: number, t: number): void {
@@ -877,7 +958,7 @@ function applyCarried(
       scare(world, target, fromX, fromZ, MAGE.fearFlee * dur);
       break;
     case EMO.grief:
-      slow(target, MAGE.griefSlowHit, MAGE.griefSlowTime * dur);
+      slowAll(world, target, MAGE.griefSlowHit, MAGE.griefSlowTime * dur);
       drain(target, MAGE.griefDrainHit * power, MAGE.griefDrainTime * dur);
       break;
     case EMO.envy:
@@ -888,6 +969,381 @@ function applyCarried(
       break;
   }
   return dealt;
+}
+
+/* ===================================================== the six test spells */
+
+/** Whatever happens to one of a link happens to the rest, once. */
+function passOn(world: MageWorld, u: Unit, act: (v: Unit) => void): void {
+  const st = world.state;
+  if (u.linkT <= 0 || st.sharing) return;
+  st.sharing = true;
+  for (const id of [...st.units]) {
+    const v = unit(world, id);
+    if (v && v !== u && !v.gone && v.linkT > 0 && v.linkId === u.linkId) act(v);
+  }
+  st.sharing = false;
+}
+
+/** The families' rules hold for a spell made of areas: it works if any of its emotions reaches this body. */
+function spellReaches(u: Unit, id: SixId): boolean {
+  return u.family !== 'heart' && sixSpell(id).areas.some((e) => touched(u, e));
+}
+
+/** One of the six worked: its name over the place, once a cast. */
+function tell(world: MageWorld, id: SixId, x: number, z: number): void {
+  const st = world.state;
+  const s = sixSpell(id);
+  st.done[id] = (st.done[id] ?? 0) + 1;
+  st.log.unshift(`${s.name}!`);
+  if (st.log.length > 6) st.log.length = 6;
+  world.emit({ kind: 'text', x, z, text: s.name, color: emoColor(s.areas[s.areas.length - 1]!) });
+  world.emit({ kind: 'custom', type: 'spell', data: { id, x, z } });
+}
+
+function poof(world: MageWorld, u: Unit, emo: Emotion, count = 24): void {
+  world.emit({ kind: 'burst', x: ux(world, u), z: uz(world, u), color: emoColor(emo), count, speed: 4 });
+}
+
+/** Goose: for a while it is a goose. gooseAct moves it. */
+function makeGoose(world: MageWorld, u: Unit): void {
+  passOn(world, u, (v) => makeGoose(world, v));
+  if (!spellReaches(u, 'goose')) return;
+  u.goose = MAGE.six.goose.time;
+  u.stone = u.tipT = u.fleeT = u.frenzyT = 0;
+  u.attackT = 0.5;
+  poof(world, u, EMO.envy);
+}
+
+/** Every goose, whatever it was: at the nearest body, whoever's side it is on. */
+function gooseAct(world: MageWorld, dt: number): void {
+  const store = world.store;
+  const g = MAGE.six.goose;
+  for (const id of world.state.units) {
+    const u = unit(world, id)!;
+    if (u.goose <= 0 || u.gone) continue;
+    u.wantX = u.wantZ = 0;
+    u.attackT -= dt;
+    const t = nearestTarget(world, u, true);
+    if (!t) continue;
+    const dx = store.x[t.slot]! - store.x[u.slot]!;
+    const dz = store.z[t.slot]! - store.z[u.slot]!;
+    const d = Math.hypot(dx, dz) || 1;
+    store.yaw[u.slot] = Math.atan2(dx, dz);
+    const gap = d - store.radius[u.slot]! - store.radius[t.slot]!;
+    if (gap > g.reach * 0.6) {
+      u.wantX = (dx / d) * g.speed;
+      u.wantZ = (dz / d) * g.speed;
+    }
+    if (gap > g.reach || u.attackT > 0 || u.knockT > 0) continue;
+    u.attackT = g.every;
+    u.swingFlash = 0.15;
+    world.emit({ kind: 'text', x: store.x[u.slot]!, z: store.z[u.slot]!, text: 'honk', color: 0xffffff });
+    hurt(world, t, g.bite * (u.small > 0 ? MAGE.six.chop.hits : 1), NONE);
+    if (t.stone <= 0) knock(world, t, store.x[u.slot]!, store.z[u.slot]!, g.nudge);
+  }
+}
+
+/** Row of statues: stone, until its time is up or it is pushed over. */
+function makeStone(world: MageWorld, u: Unit): void {
+  passOn(world, u, (v) => makeStone(world, v));
+  if (!spellReaches(u, 'statues') || u.tipT > 0) return;
+  u.stone = MAGE.six.stone.time;
+  u.knockT = u.fleeT = 0;
+  poof(world, u, EMO.grief, 12);
+}
+
+/** Over it goes, leaning toward the next statue if one stands about that way. */
+function topple(world: MageWorld, u: Unit, dx: number, dz: number): void {
+  if (u.tipT > 0) return;
+  const store = world.store;
+  const k = MAGE.six.stone;
+  const x = store.x[u.slot]!;
+  const z = store.z[u.slot]!;
+  const l = Math.hypot(dx, dz) || 1;
+  u.tipX = dx / l;
+  u.tipZ = dz / l;
+  let bd: number = k.lean;
+  const wayX = u.tipX;
+  const wayZ = u.tipZ;
+  for (const id of world.state.units) {
+    const v = unit(world, id)!;
+    if (v === u || v.gone || v.stone <= 0 || v.tipT > 0) continue;
+    const ax = store.x[v.slot]! - x;
+    const az = store.z[v.slot]! - z;
+    const d = Math.hypot(ax, az) || 1;
+    if (d >= bd || (ax * wayX + az * wayZ) / d < Math.cos(k.cone)) continue;
+    bd = d;
+    u.tipX = ax / d;
+    u.tipZ = az / d;
+  }
+  u.tipT = k.fallTime;
+  u.tipHit = [];
+}
+
+/** Statues going over: whoever they reach is hit, and another statue goes over too. */
+function statuesFall(world: MageWorld, dt: number): void {
+  const store = world.store;
+  const k = MAGE.six.stone;
+  for (const id of [...world.state.units]) {
+    const u = unit(world, id);
+    if (!u || u.gone || u.tipT <= 0) continue;
+    const x = store.x[u.slot]!;
+    const z = store.z[u.slot]!;
+    for (const vid of [...world.state.units]) {
+      const v = unit(world, vid);
+      if (!v || v === u || v.gone || v.downedT > 0 || v.dodgeT > 0 || u.tipHit.includes(vid) || store.team[v.slot] === TEAM.players) continue;
+      if (Math.hypot(store.x[v.slot]! - x, store.z[v.slot]! - z) > store.radius[u.slot]! + store.radius[v.slot]! + k.hit) continue;
+      u.tipHit.push(vid);
+      if (v.tipT > 0) continue;
+      if (v.stone > 0) topple(world, v, u.tipX, u.tipZ);
+      else {
+        hurt(world, v, k.damage, TEAM.players);
+        if (!v.gone) knock(world, v, x, z, k.knock);
+      }
+    }
+    u.tipT -= dt;
+    if (u.tipT > 0) continue;
+    u.tipT = u.stone = 0;
+    world.emit({ kind: 'custom', type: 'crash', data: { x: store.x[u.slot]!, z: store.z[u.slot]! } });
+    hurt(world, u, k.damage, TEAM.players);
+  }
+}
+
+/** Misery loves company: this body joins the slash's link. */
+function tie(world: MageWorld, sh: Shot, u: Unit): void {
+  sh.link ||= ++world.state.linkSeq;
+  u.linkId = sh.link;
+  u.linkT = MAGE.six.link.time;
+}
+
+/** A link of one is no company: it takes the nearest other enemy too. */
+function tieSecond(world: MageWorld, sh: Shot, team: number): void {
+  const mine: Unit[] = [];
+  for (const id of world.state.units) {
+    const u = unit(world, id)!;
+    if (!u.gone && u.linkT > 0 && u.linkId === sh.link) mine.push(u);
+  }
+  if (mine.length !== 1) return;
+  const a = mine[0]!;
+  let best: Unit | undefined;
+  let bd = Infinity;
+  for (const v of enemiesNear(world, ux(world, a), uz(world, a), MAGE.six.link.reach, team)) {
+    const d = Math.hypot(ux(world, v) - ux(world, a), uz(world, v) - uz(world, a));
+    if (v !== a && d < bd && spellReaches(v, 'linked')) {
+      bd = d;
+      best = v;
+    }
+  }
+  if (best) tie(world, sh, best);
+}
+
+/** The other pieces of a chopped body, still standing. */
+function pieces(world: MageWorld, u: Unit): Unit[] {
+  const out: Unit[] = [];
+  for (const id of world.state.units) {
+    const v = unit(world, id);
+    if (v && !v.gone && v.copyOf === u.id) out.push(v);
+  }
+  return out;
+}
+
+/** Pocket size: one body becomes three tiny ones, its health shared out between them. */
+function chop(world: MageWorld, u: Unit, dx: number, dz: number): void {
+  if (u.small > 0 || !spellReaches(u, 'chop')) return;
+  const store = world.store;
+  const c = MAGE.six.chop;
+  const s = u.slot;
+  const arch = MAGE_ARCHETYPES[store.arch[s]!]!;
+  const hp = store.hp[s]! / 3;
+  const max = store.maxHp[s]! / 3;
+  const r = store.radius[s]! * c.size;
+  const x = store.x[s]!;
+  const z = store.z[s]!;
+  u.small = c.time;
+  u.stone = u.tipT = 0;
+  store.hp[s] = hp;
+  store.maxHp[s] = max;
+  store.radius[s] = r;
+  poof(world, u, EMO.fear);
+  for (const side of [-1, 1]) {
+    // Beside it, across the cut.
+    const p = addUnit(world, arch, u.role === 'foe' ? 'foe' : 'dummy', x - dz * side * c.apart, z + dx * side * c.apart, store.team[s]!, max, r, hp);
+    p.copyOf = u.id;
+    p.small = c.time;
+    p.goose = u.goose;
+    p.family = u.family;
+    p.emo = u.emo;
+    p.named = u.named;
+    p.attackT = 0.6 + 0.3 * side;
+    p.homeX = u.homeX - dz * side * c.apart;
+    p.homeZ = u.homeZ + dx * side * c.apart;
+    store.yaw[p.slot] = store.yaw[s]!;
+    knock(world, p, x - dx * 0.5, z - dz * 0.5, 0.5);
+  }
+}
+
+/** One of the pieces is beaten. The body lives on in the ones that are left. */
+function losePiece(world: MageWorld, u: Unit): void {
+  const store = world.store;
+  poof(world, u, EMO.fear, 12);
+  let gone = u;
+  if (!u.copyOf) {
+    gone = pieces(world, u)[0]!;
+    store.teleport(u.slot, ux(world, gone), uz(world, gone));
+    store.hp[u.slot] = store.hp[gone.slot]!;
+  }
+  gone.gone = true;
+  gone.downedT = Infinity;
+  store.hp[gone.slot] = 0;
+  store.flags[gone.slot] = store.flags[gone.slot]! | Flags.DEAD;
+}
+
+/** Its time is up: whoever is left joins up again, with the health they have between them. */
+function joinUp(world: MageWorld, u: Unit): void {
+  const store = world.store;
+  const s = u.slot;
+  let hp = store.hp[s]!;
+  for (const p of pieces(world, u)) {
+    hp += store.hp[p.slot]!;
+    p.gone = true;
+    p.downedT = Infinity;
+    store.hp[p.slot] = 0;
+    store.flags[p.slot] = store.flags[p.slot]! | Flags.DEAD;
+  }
+  u.small = 0;
+  store.maxHp[s] = store.maxHp[s]! * 3;
+  store.hp[s] = hp;
+  store.radius[s] = store.radius[s]! / MAGE.six.chop.size;
+  poof(world, u, EMO.none, 14);
+}
+
+/** Behind you: gone, and out behind the nearest enemy. False when there is nobody to step behind. */
+function stepBehind(world: MageWorld, u: Unit): boolean {
+  const store = world.store;
+  const map = world.state.map;
+  const b = MAGE.six.behind;
+  const x = ux(world, u);
+  const z = uz(world, u);
+  let best: Unit | undefined;
+  let bd = Infinity;
+  for (const v of enemiesNear(world, x, z, b.reach, teamOf(world, u))) {
+    const d = Math.hypot(ux(world, v) - x, uz(world, v) - z);
+    if (v.family !== 'heart' && v.downedT <= 0 && d < bd) {
+      bd = d;
+      best = v;
+    }
+  }
+  if (!best) return false;
+  const yaw = store.yaw[best.slot]! + Math.PI;
+  // Behind it, or as near to behind it as the room allows.
+  for (const a of [0, 0.6, -0.6, 1.2, -1.2, 1.8, -1.8, 2.5, -2.5]) {
+    const px = ux(world, best) + Math.sin(yaw + a) * b.back;
+    const pz = uz(world, best) + Math.cos(yaw + a) * b.back;
+    if (resolveCircleVsTilemap(map, px, pz, store.radius[u.slot]!, world.state.scratch)) continue;
+    world.emit({ kind: 'burst', x, z, color: emoColor(EMO.fear), count: 26, speed: 3 });
+    store.teleport(u.slot, px, pz);
+    store.yaw[u.slot] = Math.atan2(ux(world, best) - px, uz(world, best) - pz);
+    world.emit({ kind: 'burst', x: px, z: pz, color: emoColor(EMO.fear), count: 26, speed: 3 });
+    u.unseen = b.unseen;
+    u.dodgeT = MAGE.dodgeTime;
+    u.dodgeVx = u.dodgeVz = 0;
+    tell(world, 'behind', px, pz);
+    return true;
+  }
+  return false;
+}
+
+/** Whether a point is in an Echo chamber. */
+function inEcho(world: MageWorld, x: number, z: number): boolean {
+  const store = world.store;
+  for (let i = 0; i < store.count; i++) {
+    if (store.arch[i] !== MA.field) continue;
+    const f = store.cold[i] as Field;
+    if (f.echo && f.life > 0 && inField(world, f, x, z)) return true;
+  }
+  return false;
+}
+
+/** The sword's cut, flying: through everyone in its path, picking up areas like a bolt. */
+function moveSlashes(world: MageWorld, dt: number): void {
+  const store = world.store;
+  const st = world.state;
+  const k = MAGE.six.slash;
+  const n = store.count;
+  for (let i = 0; i < n; i++) {
+    if (store.arch[i] !== MA.slash) continue;
+    const sh = store.cold[i] as Shot;
+    if (sh.left <= 0) continue;
+    const team = store.team[i]!;
+    const x0 = store.x[i]!;
+    const z0 = store.z[i]!;
+    const f = calmFactor(world, x0, z0, team);
+    let x1 = x0 + sh.vx * dt * f;
+    let z1 = z0 + sh.vz * dt * f;
+    const step = Math.hypot(x1 - x0, z1 - z0);
+    sh.left -= step;
+    crossAreas(world, i, sh, x0, z0, x1, z1, team);
+    let stop = sh.left <= 0;
+    for (let j = 0; j < store.count && !stop; j++) {
+      if (store.arch[j] !== MA.wall || store.team[j] === team) continue;
+      const w = store.cold[j] as WallE;
+      const p = closestOnSegment(w.ax, w.az, w.bx, w.bz, x1, z1);
+      if (Math.hypot(x1 - p.x, z1 - p.z) <= MAGE.wallThick) stop = true;
+    }
+    if (!stop && resolveCircleVsTilemap(st.map, x1, z1, 0.15, st.scratch)) {
+      stop = true;
+      x1 = x0;
+      z1 = z0;
+    }
+    const v = Math.hypot(sh.vx, sh.vz) || 1;
+    const dx = sh.vx / v;
+    const dz = sh.vz / v;
+    // Across its whole width, just before and just behind its edge.
+    for (const id of [...st.units]) {
+      const u = unit(world, id);
+      if (!u || u.gone || u.downedT > 0 || u.dodgeT > 0 || store.team[u.slot] === team || sh.cut!.includes(id)) continue;
+      const ax = store.x[u.slot]! - x1;
+      const az = store.z[u.slot]! - z1;
+      const r = store.radius[u.slot]!;
+      const along = ax * dx + az * dz;
+      if (Math.abs(ax * dz - az * dx) > k.half + r || along > r + 0.15 || along < -(step + r + 0.6)) continue;
+      sh.cut!.push(id);
+      slashHits(world, sh, u, team, dx, dz);
+    }
+    store.x[i] = x1;
+    store.z[i] = z1;
+    if (!stop) continue;
+    sh.left = 0;
+    if (sh.link) tieSecond(world, sh, team);
+    world.despawnLater(sh.id);
+    if (!sh.told) logCast(world, team, 'bolt', sh.emo, sh.land, 'slash');
+  }
+}
+
+/** What a slash does to one body in its path. */
+function slashHits(world: MageWorld, sh: Shot, u: Unit, team: number, dx: number, dz: number): void {
+  const k = MAGE.six.slash;
+  const owner = unit(world, sh.owner);
+  const x = ux(world, u);
+  const z = uz(world, u);
+  const id = sixOf('sword', 'bolt', sh.emo, sh.land);
+  if (id && spellReaches(u, id)) {
+    if (!sh.told) tell(world, id, x, z);
+    sh.told = true;
+    world.state.sharing = true; // the cut itself is not passed on: each one in the path gets its own
+    hurt(world, u, k.spellDamage * sh.mul, team, owner);
+    world.state.sharing = false;
+    if (u.gone) return;
+    if (id === 'statues') makeStone(world, u);
+    else if (id === 'linked') tie(world, sh, u);
+    else chop(world, u, dx, dz);
+    return;
+  }
+  let power = sh.mul;
+  if (sh.land === EMO.rage) power *= MAGE.landRage;
+  applyCarried(world, sh.emo, u, team, owner, k.damage, x - dx, z - dz, power, sh.land === EMO.calm ? MAGE.landCalm : 1);
+  if (sh.emo === EMO.none && !u.gone) knock(world, u, x - dx, z - dz, k.knock);
 }
 
 /* ======================================================= family rules */
@@ -1032,7 +1488,7 @@ function nearestTarget(world: MageWorld, u: Unit, anyone: boolean): Unit | undef
   let bd = Infinity;
   for (const id of world.state.units) {
     const t = unit(world, id);
-    if (!t || t === u || t.gone || t.downedT > 0 || t.family === 'heart') continue;
+    if (!t || t === u || t.gone || t.downedT > 0 || t.family === 'heart' || t.unseen > 0) continue;
     if (!anyone && store.team[t.slot] === team) continue;
     const d = Math.hypot(store.x[t.slot]! - x, store.z[t.slot]! - z);
     if (d < bd) {
@@ -1051,15 +1507,15 @@ function takeEmpower(u: Unit): number {
   return MAGE.empowerMul;
 }
 
-function startRecovery(world: MageWorld, u: Unit, shape: keyof typeof MAGE.recovery, crossed: boolean, extra = 1): void {
+function startRecovery(world: MageWorld, u: Unit, shape: keyof typeof MAGE.recovery | 'slash', crossed: boolean, extra = 1): void {
   if (u.role !== 'mage') return;
   const st = world.state;
-  st.recover = MAGE.recovery[shape] * (crossed ? MAGE.crossedRecovery : 1) * extra;
+  st.recover = (shape === 'slash' ? MAGE.six.slash.recovery : MAGE.recovery[shape]) * (crossed ? MAGE.crossedRecovery : 1) * extra;
   st.recoverMax = st.recover;
 }
 
 /** A bolt or orb toward a point. `carry`: an emotion it starts with (an Unquiet spirit's own). */
-function fireShot(world: MageWorld, caster: Unit, shape: 'bolt' | 'orb', tx: number, tz: number, carry: Emotion = EMO.none): void {
+function fireShot(world: MageWorld, caster: Unit, shape: 'bolt' | 'orb' | 'slash', tx: number, tz: number, carry: Emotion = EMO.none, echoOf: Shot | null = null): Shot {
   const store = world.store;
   const team = teamOf(world, caster);
   const x = store.x[caster.slot]!;
@@ -1069,23 +1525,56 @@ function fireShot(world: MageWorld, caster: Unit, shape: 'bolt' | 'orb', tx: num
   const d = Math.hypot(dx, dz) || 1;
   dx /= d;
   dz /= d;
-  const speed = shape === 'bolt' ? MAGE.boltSpeed : MAGE.orbSpeed;
-  const range = shape === 'bolt' ? MAGE.boltRange : MAGE.orbRange;
-  const r = shape === 'bolt' ? MAGE.boltRadius : MAGE.orbRadius;
+  const slash = MAGE.six.slash;
+  const speed = shape === 'bolt' ? MAGE.boltSpeed : shape === 'slash' ? slash.speed : MAGE.orbSpeed;
+  const range = shape === 'bolt' ? MAGE.boltRange : shape === 'slash' ? slash.range : MAGE.orbRange;
+  const r = shape === 'bolt' ? MAGE.boltRadius : shape === 'slash' ? slash.half : MAGE.orbRadius;
   const sx = x + dx * (caster.role === 'caster' ? 0.6 : 0.5);
   const sz = z + dz * (caster.role === 'caster' ? 0.6 : 0.5);
   // Recovery is chosen at the cast: does the path ahead cross a field it can carry?
-  const crossed = fieldsOnPath(world, x, z, x + dx * range, z + dz * range, team).length > 0;
-  world.spawn<Shot>(shape, sx, sz, {
+  const crossed = !echoOf && fieldsOnPath(world, x, z, x + dx * range, z + dz * range, team).length > 0;
+  const shot = world.spawn<Shot>(shape, sx, sz, {
     team,
     radius: r,
     yaw: Math.atan2(dx, dz),
-    state: carry,
+    state: echoOf ? echoOf.emo | (echoOf.land << 4) : carry,
     flags: Flags.PROJECTILE | Flags.NO_SEPARATE,
-    cold: { kind: 'shot', shape, owner: caster.id, vx: dx * speed, vz: dz * speed, left: range, emo: carry, land: EMO.none, crossed: carry ? [NONE] : [], mul: takeEmpower(caster), weapon: EMO.none }
+    cold: {
+      kind: 'shot', shape, owner: caster.id, vx: dx * speed, vz: dz * speed, left: range,
+      emo: echoOf ? echoOf.emo : carry, land: echoOf ? echoOf.land : EMO.none, crossed: echoOf ? [NONE, NONE] : carry ? [NONE] : [],
+      mul: echoOf ? echoOf.mul : takeEmpower(caster), weapon: EMO.none, ...(shape === 'slash' ? { cut: [] } : {})
+    }
   });
+  if (echoOf) return shot;
   store.yaw[caster.slot] = Math.atan2(dx, dz);
   startRecovery(world, caster, shape, crossed);
+  return shot;
+}
+
+/** The first two areas a cast from here would go through (two of one emotion in a row are one). */
+function areasAhead(world: MageWorld, x: number, z: number, dx: number, dz: number, range: number, team: number): [Emotion, Emotion] {
+  const on = fieldsOnPath(world, x, z, x + dx * range, z + dz * range, team);
+  const first = on[0]?.emo ?? EMO.none;
+  return [first, on.find((f) => f.emo !== first)?.emo ?? EMO.none];
+}
+
+/** Cast in an Echo chamber: the same spell again, a random way. It is the spell the first is about to be. */
+function echoCast(world: MageWorld, u: Unit, shape: CastShape, first: Shot | null, tx: number, tz: number): void {
+  const store = world.store;
+  const x = store.x[u.slot]!;
+  const z = store.z[u.slot]!;
+  const min = MAGE.six.echo.turn;
+  const a = Math.atan2(tx - x, tz - z) + min + world.rng.float() * (Math.PI * 2 - min * 2);
+  const d = Math.max(1, Math.hypot(tx - x, tz - z));
+  const ex = x + Math.sin(a) * d;
+  const ez = z + Math.cos(a) * d;
+  if (first) {
+    const v = Math.hypot(first.vx, first.vz) || 1;
+    const [emo, land] = areasAhead(world, x, z, first.vx / v, first.vz / v, first.left, teamOf(world, u));
+    fireShot(world, u, first.shape as 'bolt' | 'orb' | 'slash', ex, ez, EMO.none, { ...first, emo, land });
+  } else if (shape === 'wall') castWall(world, u, ex, ez);
+  else return;
+  world.emit({ kind: 'custom', type: 'echo', data: { x, z } });
 }
 
 function castWall(world: MageWorld, u: Unit, tx: number, tz: number): void {
@@ -1164,6 +1653,11 @@ function castZone(world: MageWorld, u: Unit, tx: number, tz: number): void {
       flags: Flags.IMMOVABLE | Flags.NO_SEPARATE,
       cold: { kind: 'field', emo: f.emo, owner: u.id, life: MAGE.bigFieldLife, big: true, permanent: false, stolen: false }
     });
+    if (u.role === 'mage' && world.state.six && sixOf(world.state.weapon, 'zone', f.emo) === 'echo') {
+      big.echo = true;
+      store.state[big.slot] = store.state[big.slot]! | FIELD.ECHO;
+      tell(world, 'echo', at.x, at.z);
+    }
     shapeField(world, big, was);
     world.emit({ kind: 'burst', x: p.x, z: p.z, color: emoColor(f.emo), count: 30, speed: 3 });
   } else {
@@ -1212,8 +1706,9 @@ function swing(world: MageWorld, u: Unit): void {
   const stand = arm ? undefined : fieldAt(world, x, z, team);
   const emo = arm ? arm.emo : stand ? stand.emo : EMO.none;
   const info = arm ? weaponInfo(arm.emo) : null;
-  let damage = info ? info.damage : MAGE.staffDamage;
-  const reach = info ? info.reach : MAGE.staffReach;
+  const sword = !arm && u.role === 'mage' && world.state.six && world.state.weapon === 'sword';
+  let damage = info ? info.damage : sword ? MAGE.six.cut.damage : MAGE.staffDamage;
+  const reach = info ? info.reach : sword ? MAGE.six.cut.reach : MAGE.staffReach;
   const last = !!arm && arm.hits <= 1;
   if (last) damage *= MAGE.armStrong;
   if (!arm && emo === EMO.rage) damage *= MAGE.rageMul;
@@ -1228,6 +1723,11 @@ function swing(world: MageWorld, u: Unit): void {
     if (d > 0.3 && (dx * fx + dz * fz) / d < Math.cos(MAGE.staffArc)) continue;
     hitAny = true;
     hurt(world, t, damage, team, u, false, emo);
+    // Any close hit pushes a statue over, whatever it carries.
+    if (t.stone > 0 && !t.gone) {
+      topple(world, t, dx, dz);
+      continue;
+    }
     if (primed && touched(t, EMO.grief)) slow(t, MAGE.griefSlowHit, MAGE.griefSlowTime);
     if (arm) weaponEffect(world, arm.emo, u, t, x, z, last ? MAGE.armStrong : 1);
     else if (touched(t, emo)) {
@@ -1271,7 +1771,7 @@ function swing(world: MageWorld, u: Unit): void {
     }
     if (u.role === 'mage') logCast(world, team, 'staff', arm.emo, EMO.none, `${info!.name}${last && hitAny ? ', strong last hit' : ''}`);
   } else {
-    if (u.role === 'mage') logCast(world, team, 'staff', emo);
+    if (u.role === 'mage') logCast(world, team, 'staff', emo, EMO.none, sword ? 'sword' : '');
     startRecovery(world, u, 'staff', emo !== EMO.none);
   }
 }
@@ -1441,6 +1941,7 @@ function dodge(world: MageWorld, u: Unit, dirX: number, dirZ: number): void {
   // A dodge carries the field you stand in when you start it.
   const f = fieldAt(world, x, z, team);
   const emo = f ? f.emo : EMO.none;
+  if (u.role === 'mage' && world.state.six && sixOf(world.state.weapon, 'dodge', emo) === 'behind' && stepBehind(world, u)) return;
   switch (emo) {
     case EMO.rage:
       u.empower = true;
@@ -1526,9 +2027,12 @@ export function stepMage(world: MageWorld, dt: number): void {
   timers(world, dt);
   enemyCaster(world, dt);
   foesAct(world, dt);
+  gooseAct(world, dt);
   allyAct(world, dt);
   moveUnits(world, dt);
+  statuesFall(world, dt);
   moveShots(world, dt);
+  moveSlashes(world, dt);
   wallsAndZones(world, dt);
   huntersErase(world);
   envyTakesFields(world);
@@ -1580,6 +2084,16 @@ function readCommands(world: MageWorld, mage: Unit): void {
       case 'casterFields':
         st.casterFields = !!(cmd.data as { on: boolean }).on;
         break;
+      case 'six':
+        st.six = !!(cmd.data as { on: boolean }).on;
+        break;
+      case 'weapon': {
+        const w = (cmd.data as { weapon: CarriedWeapon }).weapon;
+        if (w !== 'staff' && w !== 'sword') break;
+        st.weapon = w;
+        st.loadout = [...SIX_LOADOUT[w]];
+        break;
+      }
       case 'spawn': {
         const set = (cmd.data as { set: EnemySet }).set;
         if (ENEMY_SETS.includes(set)) spawnSet(world, set);
@@ -1592,10 +2106,14 @@ function readCommands(world: MageWorld, mage: Unit): void {
         if (st.recover > 0 || mage.dodgeT > 0) break;
         const c = cmd.data as { shape: CastShape; x: number; z: number };
         if (!Number.isFinite(c.x) || !Number.isFinite(c.z)) break;
-        if (c.shape === 'bolt' || c.shape === 'orb') fireShot(world, mage, c.shape, c.x, c.z);
+        const echo = st.six && inEcho(world, store.x[mage.slot]!, store.z[mage.slot]!);
+        let first: Shot | null = null;
+        if (c.shape === 'bolt' || c.shape === 'orb') first = fireShot(world, mage, c.shape === 'bolt' && st.six && st.weapon === 'sword' ? 'slash' : c.shape, c.x, c.z);
         else if (c.shape === 'wall') castWall(world, mage, c.x, c.z);
         else if (c.shape === 'zone') castZone(world, mage, c.x, c.z);
         else if (c.shape === 'arm') castArm(world, mage, c.x, c.z);
+        if (echo) echoCast(world, mage, c.shape, first, c.x, c.z);
+        mage.unseen = 0;
         break;
       }
       case 'drop': {
@@ -1614,10 +2132,12 @@ function readCommands(world: MageWorld, mage: Unit): void {
       case 'staff':
         if (st.recover > 0 || mage.dodgeT > 0) break;
         swing(world, mage);
+        mage.unseen = 0;
         break;
       case 'throw':
         if (st.recover > 0 || !mage.arm || !Number.isFinite(d.x) || !Number.isFinite(d.z)) break;
         throwWeapon(world, mage, d.x!, d.z!);
+        mage.unseen = 0;
         break;
     }
   }
@@ -1635,7 +2155,10 @@ function standing(world: MageWorld, dt: number): void {
   const st = world.state;
   for (const id of st.units) {
     const u = unit(world, id)!;
-    u.outMul = u.inMul = u.knockMul = 1;
+    const tiny = u.small > 0;
+    u.inMul = 1;
+    u.outMul = tiny ? MAGE.six.chop.hits : 1;
+    u.knockMul = tiny ? MAGE.six.chop.knocked : u.goose > 0 ? MAGE.six.goose.knocked : 1;
     u.slowImmune = u.noHeal = u.buffSafe = false;
   }
   for (let i = 0; i < store.count; i++) {
@@ -1673,7 +2196,7 @@ function standing(world: MageWorld, dt: number): void {
           break;
         case EMO.fear:
           if (ally) u.knockMul = MAGE.fearKnockAlly;
-          else {
+          else if (u.stone <= 0) {
             // Out across its edge, not along its length.
             const ax = store.x[s]! - fx;
             const az = store.z[s]! - fz;
@@ -1753,6 +2276,15 @@ function timers(world: MageWorld, dt: number): void {
     }
     if (u.dodgeT > 0) u.dodgeT -= dt;
     if (u.frenzyT > 0) u.frenzyT -= dt;
+    if (u.goose > 0 && (u.goose -= dt) <= 0) {
+      u.goose = 0;
+      poof(world, u, EMO.envy, 16);
+    }
+    // A statue on its way down stays one until it lands.
+    if (u.stone > 0 && u.tipT <= 0) u.stone = Math.max(0, u.stone - dt);
+    if (u.linkT > 0) u.linkT = Math.max(0, u.linkT - dt);
+    if (u.unseen > 0) u.unseen = Math.max(0, u.unseen - dt);
+    if (u.small > 0 && !u.gone && !u.copyOf && (u.small -= dt) <= 0) joinUp(world, u);
     u.hitFlash = Math.max(0, u.hitFlash - dt);
     u.swingFlash = Math.max(0, u.swingFlash - dt);
     if (u.arm) {
@@ -1792,7 +2324,7 @@ function enemyCaster(world: MageWorld, dt: number): void {
   const c = st.caster === NONE ? undefined : unit(world, st.caster);
   const m = unit(world, st.mage)!;
   const store = world.store;
-  if (!c || m.downedT > 0) return;
+  if (!c || m.downedT > 0 || m.unseen > 0 || c.goose > 0 || c.stone > 0) return;
   const mx = ux(world, m);
   const mz = uz(world, m);
   const d = Math.hypot(mx - ux(world, c), mz - uz(world, c));
@@ -1849,7 +2381,9 @@ function foesAct(world: MageWorld, dt: number): void {
     const s = u.slot;
     const x = store.x[s]!;
     const z = store.z[s]!;
+    if (u.goose > 0) continue; // gooseAct has it
     u.wantX = u.wantZ = 0;
+    if (u.stone > 0) continue;
     if (u.family === 'heart') {
       u.mark = store.hp[s]! < store.maxHp[s]! || (mage.downedT <= 0 && Math.hypot(mx - x, mz - z) <= MAGE.boss.heartReveal);
       continue;
@@ -1959,8 +2493,13 @@ function moveUnits(world: MageWorld, dt: number): void {
     if (u.downedT > 0) continue;
     let vx = 0;
     let vz = 0;
-    const slowK = 1 - (u.slowT > 0 ? u.slowAmt : 0);
-    if (u.dodgeT > 0) {
+    const slowK = (1 - (u.slowT > 0 ? u.slowAmt : 0)) * (u.small > 0 ? MAGE.six.chop.speed : 1);
+    if (u.stone > 0) {
+      if (u.tipT > 0) {
+        vx = u.tipX * MAGE.six.stone.fallSpeed;
+        vz = u.tipZ * MAGE.six.stone.fallSpeed;
+      }
+    } else if (u.dodgeT > 0) {
       vx = u.dodgeVx;
       vz = u.dodgeVz;
     } else if (u.knockT > 0) {
@@ -1976,7 +2515,7 @@ function moveUnits(world: MageWorld, dt: number): void {
     } else if (u.role === 'mage') {
       vx = st.moveX * MAGE.mageSpeed * slowK;
       vz = st.moveZ * MAGE.mageSpeed * slowK;
-    } else if (u.role === 'foe') {
+    } else if (u.role === 'foe' || u.goose > 0) {
       vx = u.wantX * slowK;
       vz = u.wantZ * slowK;
     } else if (u.role === 'ally' && u.arm) {
@@ -2034,6 +2573,7 @@ function moveUnits(world: MageWorld, dt: number): void {
     for (let b = a + 1; b < st.units.length; b++) {
       const ua = unit(world, st.units[a]!)!;
       const ub = unit(world, st.units[b]!)!;
+      if (ua.tipT > 0 || ub.tipT > 0) continue; // a falling statue goes through
       if (ua.downedT > 0 || ub.downedT > 0 || ua.family === 'heart' || ub.family === 'heart') continue;
       const sa = ua.slot;
       const sb = ub.slot;
@@ -2085,6 +2625,26 @@ function calmFactor(world: MageWorld, x: number, z: number, team: number): numbe
   return 1;
 }
 
+/** Fields a spell passes through: the first is what it carries, the second how it lands. */
+function crossAreas(world: MageWorld, i: number, sh: Shot, x0: number, z0: number, x1: number, z1: number, team: number): void {
+  if (sh.crossed.length < 2) {
+    for (const f of fieldsOnPath(world, x0, z0, x1, z1, team)) {
+      if (sh.crossed.includes(f.id) || sh.crossed.length >= 2) continue;
+      // With the six spells on, two areas of one emotion in a row are one.
+      if (world.state.six && sh.crossed.length === 1 && f.emo === sh.emo) continue;
+      sh.crossed.push(f.id);
+      if (sh.crossed.length === 1) sh.emo = f.emo;
+      else sh.land = f.emo;
+      world.store.state[i] = sh.emo | (sh.land << 4);
+      world.emit({ kind: 'burst', x: x1, z: z1, color: emoColor(f.emo), count: 6, speed: 1.5, life: 0.4 });
+    }
+  }
+  // A spell carrying Envy takes the other side's fields it passes through (the dark sorcerers' rule).
+  if (sh.emo === EMO.envy || sh.land === EMO.envy) {
+    for (const f of fieldsOnPath(world, x0, z0, x1, z1, team, true)) takeField(world, f, team, sh.owner);
+  }
+}
+
 function moveShots(world: MageWorld, dt: number): void {
   const store = world.store;
   const st = world.state;
@@ -2100,21 +2660,7 @@ function moveShots(world: MageWorld, dt: number): void {
     let x1 = x0 + sh.vx * dt * k;
     let z1 = z0 + sh.vz * dt * k;
     sh.left -= Math.hypot(x1 - x0, z1 - z0);
-    // Fields it passes through: the first is what it carries, the second how it lands.
-    if (sh.shape !== 'weapon' && sh.crossed.length < 2) {
-      for (const f of fieldsOnPath(world, x0, z0, x1, z1, team)) {
-        if (sh.crossed.includes(f.id) || sh.crossed.length >= 2) continue;
-        sh.crossed.push(f.id);
-        if (sh.crossed.length === 1) sh.emo = f.emo;
-        else sh.land = f.emo;
-        store.state[i] = sh.emo | (sh.land << 4);
-        world.emit({ kind: 'burst', x: x1, z: z1, color: emoColor(f.emo), count: 6, speed: 1.5, life: 0.4 });
-      }
-    }
-    // A spell carrying Envy takes the other side's fields it passes through (the dark sorcerers' rule).
-    if (sh.shape !== 'weapon' && (sh.emo === EMO.envy || sh.land === EMO.envy)) {
-      for (const f of fieldsOnPath(world, x0, z0, x1, z1, team, true)) takeField(world, f, team, sh.owner);
-    }
+    if (sh.shape !== 'weapon') crossAreas(world, i, sh, x0, z0, x1, z1, team);
     const r = store.radius[i]!;
     let hit: { x: number; z: number; u?: Unit } | undefined;
     // Walls of the other side stop it; the shield weapon blocks from the front.
@@ -2133,7 +2679,8 @@ function moveShots(world: MageWorld, dt: number): void {
         const s = u.slot;
         const ally = store.team[s] === team;
         // Hope and Calm reach allies too (heal, cleanse); everything else passes through them.
-        if (ally && !(sh.emo === EMO.hope || sh.emo === EMO.calm)) continue;
+        // A statue stands in the way of its own side's spells.
+        if (ally && u.stone <= 0 && !(sh.emo === EMO.hope || sh.emo === EMO.calm)) continue;
         const rr = r + store.radius[s]!;
         const dx = store.x[s]! - x1;
         const dz = store.z[s]! - z1;
@@ -2144,7 +2691,7 @@ function moveShots(world: MageWorld, dt: number): void {
           world.emit({ kind: 'text', x: store.x[s]!, z: store.z[s]!, text: 'blocked', color: emoColor(EMO.hope) });
           break;
         }
-        hit = { x: x1, z: z1, u };
+        hit = ally && u.stone > 0 ? { x: x1, z: z1 } : { x: x1, z: z1, u };
         break;
       }
     }
@@ -2181,6 +2728,11 @@ function land(world: MageWorld, sh: Shot, team: number, x: number, z: number, di
   if (sh.land === EMO.calm) dur *= MAGE.landCalm;
   let dealt = 0;
   const targets: Unit[] = [];
+  if (sh.shape === 'bolt' && direct && owner?.role === 'mage' && world.state.six && teamOf(world, direct) !== team && sixOf('staff', 'bolt', sh.emo, sh.land) === 'goose' && spellReaches(direct, 'goose')) {
+    makeGoose(world, direct);
+    tell(world, 'goose', x, z);
+    return;
+  }
   if (sh.shape === 'bolt') {
     if (direct) targets.push(direct);
     for (const t of targets) dealt += applyCarried(world, sh.emo, t, team, owner, MAGE.boltDamage, owner ? ux(world, owner) : x, owner ? uz(world, owner) : z, power, dur);
@@ -2239,7 +2791,7 @@ function land(world: MageWorld, sh: Shot, team: number, x: number, z: number, di
       break;
     }
   }
-  if (sh.shape !== 'weapon') logCast(world, team, sh.shape, sh.emo, sh.land);
+  if (sh.shape === 'bolt' || sh.shape === 'orb') logCast(world, team, sh.shape, sh.emo, sh.land);
 }
 
 function wallsAndZones(world: MageWorld, dt: number): void {
@@ -2415,7 +2967,7 @@ function pruneFallen(world: MageWorld): void {
 /** A family set wiped out comes back after a moment, so each rule can be tried again. */
 function waves(world: MageWorld, dt: number): void {
   const st = world.state;
-  if (st.set === 'training') return;
+  if (st.set === 'training' || st.set === 'row') return;
   const left = st.units.some((id) => {
     const u = unit(world, id)!;
     return u.role === 'foe' && u.family !== 'heart';
@@ -2460,6 +3012,8 @@ export function publishHud(world: MageWorld): void {
   if (m.drainT > 0) buffs.push('drained');
   if (m.vulnT > 0) buffs.push('vulnerable');
   if (m.fleeT > 0) buffs.push('scared');
+  if (m.unseen > 0) buffs.push('unseen');
+  if (st.six && inEcho(world, store.x[s]!, store.z[s]!)) buffs.push('spells come out twice');
   const hud: MageHud = {
     version: MAGE_VERSION,
     hp: store.hp[s]!,
@@ -2484,9 +3038,57 @@ export function publishHud(world: MageWorld): void {
     counts: { ...st.counts },
     set: st.set,
     foes: foesHud(world),
-    waveIn: Math.max(0, st.waveT)
+    waveIn: Math.max(0, st.waveT),
+    six: { on: st.six, weapon: st.weapon, ready: st.six ? readySix(world, m) : [], done: { ...st.done } },
+    ...oddities(world)
   };
   world.publish(hud);
+}
+
+/** Which of the carried weapon's three would come out now, where you aim and stand. */
+function readySix(world: MageWorld, m: Unit): SixId[] {
+  const st = world.state;
+  const store = world.store;
+  const x = store.x[m.slot]!;
+  const z = store.z[m.slot]!;
+  const team = teamOf(world, m);
+  const out: SixId[] = [];
+  const d = Math.hypot(st.aimX - x, st.aimZ - z) || 1;
+  let range: number = st.weapon === 'sword' ? MAGE.six.slash.range : MAGE.boltRange;
+  // A bolt goes no further than the first enemy in its way.
+  if (st.weapon === 'staff')
+    for (const id of st.units) {
+      const u = unit(world, id)!;
+      if (u.gone || u.downedT > 0 || teamOf(world, u) === team) continue;
+      const ax = ux(world, u) - x;
+      const az = uz(world, u) - z;
+      const along = (ax * (st.aimX - x) + az * (st.aimZ - z)) / d;
+      if (along > 0 && Math.abs(ax * (st.aimZ - z) - az * (st.aimX - x)) / d < store.radius[u.slot]! + MAGE.boltRadius) range = Math.min(range, along);
+    }
+  const [first, second] = areasAhead(world, x, z, (st.aimX - x) / d, (st.aimZ - z) / d, range, team);
+  const p = clampToRange(x, z, st.aimX, st.aimZ, MAGE.zoneRange, st.scratch);
+  const under = fieldAt(world, p.x, p.z, team);
+  const stand = fieldAt(world, x, z, team);
+  for (const id of [
+    sixOf(st.weapon, 'bolt', first, second),
+    sixOf(st.weapon, 'zone', under?.emo ?? EMO.none),
+    sixOf(st.weapon, 'dodge', stand?.emo ?? EMO.none)
+  ]) if (id) out.push(id);
+  return out;
+}
+
+/** Bodies one of the six has changed, for the client to draw. */
+function oddities(world: MageWorld): Pick<MageHud, 'odd' | 'links'> {
+  const odd: MageHud['odd'] = [];
+  const links = new Map<number, number[]>();
+  for (const id of world.state.units) {
+    const u = unit(world, id)!;
+    if (u.gone) continue;
+    if (u.goose > 0 || u.stone > 0 || u.small > 0 || u.unseen > 0)
+      odd.push({ id, goose: u.goose > 0, stone: u.stone, tip: u.tipT > 0 ? 1 - u.tipT / MAGE.six.stone.fallTime : 0, tipYaw: Math.atan2(u.tipX, u.tipZ), small: u.small > 0, unseen: u.unseen > 0 });
+    if (u.linkT > 0) (links.get(u.linkId) ?? links.set(u.linkId, []).get(u.linkId)!).push(id);
+  }
+  return { odd, links: [...links.values()].filter((l) => l.length > 1) };
 }
 
 /** Who stands in a family set, in words the player can test against. */
@@ -2495,7 +3097,7 @@ function foesHud(world: MageWorld): FoeHud[] {
   const out: FoeHud[] = [];
   for (const id of world.state.units) {
     const u = unit(world, id)!;
-    if (!isFoe(u) || !u.family) continue;
+    if (!isFoe(u) || !u.family || u.copyOf) continue;
     let text: string;
     switch (u.family) {
       case 'beast':
@@ -2522,6 +3124,8 @@ function foesHud(world: MageWorld): FoeHud[] {
         text = 'Witch hunter';
         break;
     }
+    if (u.goose > 0) text = 'Goose';
+    else if (u.small > 0) text += ', in pieces';
     out.push({ id, family: u.family, label: text, hp: store.hp[u.slot]!, maxHp: store.maxHp[u.slot]!, emo: u.family === 'unquiet' ? u.emo : EMO.none });
   }
   return out;

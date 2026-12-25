@@ -67,14 +67,16 @@ export function surface(s: Style, o: SurfaceOptions = {}): Surface {
         vec4 big = texture2D(uDetail, vWp.xz * .043 + .31);
         diffuseColor.rgb *= ${s.toon ? 'mix(1., .78 + big.b * .5, .8) * (det.a < .35 ? .82 : 1.)' : '(.52 + det.b * .72) * (.62 + big.b * .78) * mix(.45, 1., det.a)'};` : ''}
         { float g = dot(diffuseColor.rgb, vec3(.2126, .7152, .0722)); diffuseColor.rgb = max(mix(vec3(g), diffuseColor.rgb, uSat), 0.) * uBright; }
+        // Turned to stone: one pale grey all over, veined by height.
+        if (vFl < -.5) { float ve = sin(vWp.y * 9. + sin(vWp.x * 5. + vWp.z * 4.) * 2.4); diffuseColor.rgb = vec3(1.05, 1.1, 1.18) * (.86 + .14 * ve); diffuseColor.a = 1.; }
         diffuseColor.rgb *= mix(1., clamp(vExtra.x, 0., 1.1), uAoK);`)
       .replace('#include <opaque_fragment>', `
         { vec3 vv = normalize(vViewPosition); float f = pow(1. - clamp(abs(dot(normalize(vNormal), vv)), 0., 1.), uSharp);
           float up = smoothstep(-.35, .7, normalize(vWn).y * .55 + dot(normalize(vWn), normalize(vec3(-.6, .2, -.6))) * .7);
           ${s.toon ? 'f = smoothstep(.42, .5, f);' : ''}
           outgoingLight += uRim * f * up * mix(.4, 1., vExtra.x); }
-        outgoingLight += uGlow * vExtra.y;
-        outgoingLight = mix(outgoingLight, uFlashC, vFl);
+        outgoingLight += uGlow * vExtra.y * step(-.5, vFl);
+        outgoingLight = mix(outgoingLight, uFlashC, max(vFl, 0.));
         #include <opaque_fragment>`);
     if (o.detail && !s.toon) {
       sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>

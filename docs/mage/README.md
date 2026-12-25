@@ -15,11 +15,42 @@ world field.
 - `npm run build:artifact` writes `dist/artifact/`, the page with its models
   inlined (claude.ai artifacts do not serve `.glb` files).
 
-URL switches: `?enemies=beasts|unquiet|demons|sorcerers|hunters|mix` (start
+URL switches: `?enemies=beasts|unquiet|demons|sorcerers|hunters|mix|row|pack` (start
 with a family set; the panel's Enemies list does the same), `?seed=`,
 `?caster=0` (the training enemy drops no fields), `?aura=8`
 (the colour radius around you), `?grade=0`, `?scale=`, `?msaa=`, `?vh=`
 (view height). `window.__mage` is the debug hook.
+
+## Six spells to try (not decided)
+
+Gus, 2026-12-25: "Build the six". They test one rule: cast through an area and
+the spell turns into a different one, instead of the same bolt with an effect.
+The rule is not locked; he decides after playing. The page opens with it on
+(`?six=0`, or the card's checkbox, for the rules from before), on five dummies
+close together (`?enemies=pack` for a fight), with the staff
+(`?weapon=sword`). X, or D-pad down, swaps the weapon, and each weapon brings
+the three emotions its spells need: Envy, Rage and Fear, or Envy, Grief and
+Fear.
+
+| Spell | Weapon | How | What happens |
+|---|---|---|---|
+| Goose | staff | Bolt through Envy, then Rage | a goose for 6 s, biting whoever is nearest |
+| Echo chamber | staff | Zone on Envy | casts inside come out twice, the second a random way |
+| Behind you | staff | dodge standing in Fear | out behind the nearest enemy, unseen for 3 s or until you attack |
+| Row of statues | sword | Bolt through Grief | stone for 5 s; any push topples one, and it topples the next |
+| Misery loves company | sword | Bolt through Grief, then Envy | linked for 9 s: hits, pushes, stone, geese and slows are shared |
+| Pocket size | sword | Bolt through Envy, then Fear | three tiny ones for 10 s; whoever is left joins up again |
+
+The sword's Bolt is a slash: 3 m wide, 10 m far, through everyone. Its close
+hit is a cut. Orb, Wall, Zone and Arm are the staff's for now. With the rule on:
+
+- Two areas of one emotion in a row count as one, so standing in an Echo
+  chamber does not spoil the next spell.
+- The enemy families keep their rules: witch hunters are not changed, a demon
+  only by its counter emotion.
+- `src/mage/sim/six.ts` lists them, their numbers are in `MAGE.six`, and
+  `test/six.test.ts` plays each one. A world starts with the rule off.
+- The plain look does not draw the sword in the mage's hand.
 
 ## Controls
 
@@ -34,6 +65,7 @@ with a family set; the panel's Enemies list does the same), `?seed=`,
 | Staff hit (or swing the Arm weapon) | F | X |
 | Throw or hand the weapon | G (aim at the ally to hand it) | B (nearest ally along the aim) |
 | Drop field 1 / 2 / 3 | 1 / 2 / 3 at the cursor (6 m at most): tap and it spreads, hold and drag to push it | D-pad ◀ ▲ ▶ along the aim (4 m, or as far as the right stick is pushed): tap and it spreads, hold and tilt the right stick to push it |
+| Swap staff and sword | X | D-pad ▼ |
 | Turn the camera 90° | Z / C | right stick click |
 | Zoom | wheel, = / − | — |
 | Restart | Backspace | Back |

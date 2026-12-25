@@ -7,16 +7,16 @@ import { shapeGrown } from '../mage/sim/shapes.js';
 import { FieldShapes, groundRadius, shapeCut, spotIn, viewAge, type DropAim } from '../mage/client/shapes.js';
 import * as THREE from 'three';
 import type { RenderView } from 'gravemind/core';
-import { EMOTION_COLOR, MA, MAGE, TEAM, UNIT, UNIT_ARCHES } from '../mage/sim/config.js';
+import { EMOTION_COLOR, FIELD, MA, MAGE, TEAM, UNIT, UNIT_ARCHES } from '../mage/sim/config.js';
 import type { MageHud } from '../mage/sim/game.js';
 import { Arena3D, type ArenaShapes } from './arena3d.js';
 import { Crowd, type Kind } from './bodies.js';
 import { DC, EMO_DEEP, EMO_HOT, EMO_MAIN, Fx, SP, TEAM_C } from './fx.js';
-import { beastKit, demonKit, hunterKit, mageKit, sorcererKit, spiritKit, type FigureKit } from './figures.js';
+import { beastKit, demonKit, gooseKit, hunterKit, mageKit, sorcererKit, spiritKit, type FigureKit } from './figures.js';
 import type { Style } from './styles.js';
 
-export interface Kits { mage: FigureKit; ally: FigureKit; spirit: FigureKit; sorcerer: FigureKit; beast: FigureKit; demon: FigureKit; hunter: FigureKit }
-export const buildKits = (): Kits => ({ mage: mageKit(), ally: mageKit(0x3c6a58, 0xb8b09a, 0x22423a), spirit: spiritKit(), sorcerer: sorcererKit(), beast: beastKit(), demon: demonKit(), hunter: hunterKit() });
+export interface Kits { mage: FigureKit; ally: FigureKit; spirit: FigureKit; sorcerer: FigureKit; beast: FigureKit; demon: FigureKit; hunter: FigureKit; goose: FigureKit; swordMage: FigureKit }
+export const buildKits = (): Kits => ({ mage: mageKit(), ally: mageKit(0x3c6a58, 0xb8b09a, 0x22423a), spirit: spiritKit(), sorcerer: sorcererKit(), beast: beastKit(), demon: demonKit(), hunter: hunterKit(), goose: gooseKit(), swordMage: mageKit(undefined, undefined, undefined, undefined, true) });
 
 interface Seen { x: number; z: number; walk: number; swing: number; cast: number; flash: number; hitAt: number; yaw: number; frame: number }
 interface Shot { x: number; z: number; arch: number; emo: number; team: number; dx: number; dz: number; frame: number; trail: number }
@@ -41,6 +41,11 @@ export class LookShow {
   private n = 0;
   private last: { view: RenderView | null } = { view: null };
   private mageEmo = 0;
+  private readonly geese: Crowd;
+  private readonly swordMage: Crowd;
+  private readonly odd = new Map<number, MageHud['odd'][number]>();
+  /** Where each body is this frame, to draw the links between them. */
+  private readonly spot = new Map<number, [number, number, number]>();
 
   constructor(readonly style: Style, readonly shapes: ArenaShapes, kits: Kits, detail: THREE.Texture, graveAt: { x: number; z: number }, private readonly areas: FieldShapes, lights?: number) {
     this.fx = new Fx(style, lights ?? (style.id === 'crypt' ? 14 : 10), areas);
@@ -52,11 +57,15 @@ export class LookShow {
     };
     c(kits.mage, 'robe', [MA.mage], 2, { rim: 1.5 });
     c(kits.ally, 'robe', [MA.ally], 4, { rim: 1.3 });
-    c(kits.spirit, 'spirit', [MA.dummy, MA.spirit], 12, { rim: 2.6, sat: Math.max(1, style.sat), lift: style.lift * (style.id === 'ash' ? 1.9 : 1.3), opacity: style.toon ? 1 : 0.9 });
-    c(kits.sorcerer, 'robe', [MA.caster], 4, { rim: 1.5 });
-    c(kits.beast, 'beast', [MA.beast], 8, { rim: 1.4, roughness: 0.95 });
-    c(kits.demon, 'demon', [MA.demon, MA.boss], 6, { rim: 1.1, glow: style.toon ? 0xff7a30 : 0xff5a1a });
-    c(kits.hunter, 'hunter', [MA.hunter], 6, { rim: 1.3 });
+    c(kits.spirit, 'spirit', [MA.dummy, MA.spirit], 24, { rim: 2.6, sat: Math.max(1, style.sat), lift: style.lift * (style.id === 'ash' ? 1.9 : 1.3), opacity: style.toon ? 1 : 0.9 });
+    c(kits.sorcerer, 'robe', [MA.caster], 12, { rim: 1.5 });
+    c(kits.beast, 'beast', [MA.beast], 24, { rim: 1.4, roughness: 0.95 });
+    c(kits.demon, 'demon', [MA.demon, MA.boss], 12, { rim: 1.1, glow: style.toon ? 0xff7a30 : 0xff5a1a });
+    c(kits.hunter, 'hunter', [MA.hunter], 12, { rim: 1.3 });
+    c(kits.goose, 'goose', [], 24, { rim: 0.5, sat: Math.max(1, style.sat), lift: style.lift * 0.36 });
+    this.geese = this.crowds[this.crowds.length - 1]!.crowd;
+    c(kits.swordMage, 'robe', [], 2, { rim: 1.5, glow: 0x8fb4e8 });
+    this.swordMage = this.crowds[this.crowds.length - 1]!.crowd;
     this.sun = new THREE.DirectionalLight(style.sun.color, style.sun.power);
     this.sun.castShadow = true;
     const sh = this.sun.shadow;
@@ -155,6 +164,21 @@ export class LookShow {
       for (const s of this.seen.values()) { const q = Math.hypot(s.x - d.x!, s.z - d.z!); if (q < bd) { bd = q; best = s; } }
       if (best) best.swing = 1;
       if (d.armed) f.flash(d.x! + Math.sin(d.yaw!) * d.reach! * 0.6, 1, d.z! + Math.cos(d.yaw!) * d.reach! * 0.6, c, 12, 5, 0.2);
+    } else if (type === 'spell') {
+      const c = EMO_MAIN[data && (data as { id: string }).id === 'statues' ? 3 : (data as { id: string }).id === 'behind' || (data as { id: string }).id === 'chop' ? 2 : 5]!;
+      f.mark(DC.shock, d.x!, d.z!, 2, c, 1, 0.15, 0.45);
+      f.flash(d.x!, 1, d.z!, c, 12, 7, 0.35);
+    } else if (type === 'crash') {
+      // A statue hits the floor and the stone comes off it.
+      f.mark(DC.shock, d.x!, d.z!, 1.7, WHITE, 1.3, 0.3, 0.45);
+      f.mark(DC.scorch, d.x!, d.z!, 1, BLACK, 0, 0.5, 4);
+      for (let i = 0; i < 16; i++) {
+        const a = f.rnd() * 6.283, s = 1.5 + f.rnd() * 4;
+        f.bit({ k: SP.shard, x: d.x!, y: 0.4, z: d.z!, vx: Math.cos(a) * s, vz: Math.sin(a) * s, vy: 2 + f.rnd() * 4, g: 14, c: C.setScalar(0.3 + f.rnd() * 0.25).clone(), p: 1, a: 1, s0: 0.17, s1: 0.09, life: 0.8 + f.rnd() * 0.5, rot: f.rnd() * 6, vr: (f.rnd() - 0.5) * 16 });
+        if (i % 2) f.bit({ k: SP.smoke, x: d.x!, y: 0.3, z: d.z!, vx: Math.cos(a) * s * 0.6, vz: Math.sin(a) * s * 0.6, vy: 0.6, drag: 2.4, c: SMOKE, p: 0.9, a: 0.5, s0: 0.4, s1: 1.1, life: 0.9, rot: f.rnd() * 6, back: true });
+      }
+    } else if (type === 'echo') {
+      f.mark(DC.shock, d.x!, d.z!, 1.5, EMO_MAIN[5]!, 1, 0.1, 0.35);
     } else if (type === 'chain') {
       f.beam([d.x!, 0.95, d.z!], [d.tx!, 0.95, d.tz!], EMO_MAIN[e]!);
       this.impact(d.tx!, 0.95, d.tz!, e, 0.7);
@@ -176,6 +200,9 @@ export class LookShow {
     let stones = 0;
     const spirit = new Map<number, number>();
     if (hud) for (const q of hud.foes) if (q.family === 'unquiet') spirit.set(q.id, q.emo);
+    this.odd.clear();
+    this.spot.clear();
+    if (hud) for (const q of hud.odd) this.odd.set(q.id, q);
 
     /* What lies on the ground first: units look up what they stand in. */
     for (let i = 0; i < view.count; i++) {
@@ -200,13 +227,15 @@ export class LookShow {
         if (!bits) { f.light(x, 1, z, EMO_MAIN[0]!, 2.4, 4, 0.7); }
       } else if (a === MA.bolt || a === MA.orb || a === MA.weapon) this.drawShot(view, i, t);
       else if (a === MA.wall) this.drawWall(view, i, dt);
+      else if (a === MA.slash) this.drawSlash(view, i);
     }
+    if (hud) for (const l of hud.links) this.drawLink(l, t);
     if (this.nameStone) { this.nameStone.count = stones; this.nameStone.instanceMatrix.needsUpdate = true; }
     // A shot that is gone has landed.
     for (const [id, s] of this.shots)
       if (s.frame !== this.n) {
         this.shots.delete(id);
-        this.impact(s.x + s.dx * 0.1, 0.9, s.z + s.dz * 0.1, s.emo, s.arch === MA.orb ? 1.35 : s.arch === MA.weapon ? 1.2 : 0.75);
+        this.impact(s.x + s.dx * 0.1, 0.9, s.z + s.dz * 0.1, s.emo, s.arch === MA.orb ? 1.35 : s.arch === MA.weapon ? 1.2 : s.arch === MA.slash ? 0.4 : 0.75);
       }
     for (const [id, s] of this.seen) if (s.frame !== this.n) this.seen.delete(id);
 
@@ -235,10 +264,10 @@ export class LookShow {
     this.sun.position.set(o.camX + st.sun.at[0] * 1.6, st.sun.at[1] * 1.6, o.camZ + st.sun.at[2] * 1.6);
   }
 
-  private hpBar(v: RenderView, i: number, x: number, y: number, z: number): void {
+  private hpBar(v: RenderView, i: number, x: number, y: number, z: number, size = 0.46): void {
     const hp = v.hp[i]!, max = v.maxHp[i]!;
     if (max <= 0 || hp >= max || hp <= 0) return;
-    this.fx.sprite(SP.bar, x, y, z, 0.46, HP[v.team[i]!]!, 1, 0.9, 0, hp / max);
+    this.fx.sprite(SP.bar, x, y, z, size, HP[v.team[i]!]!, 1, 0.9, 0, hp / max);
   }
 
   private drawUnit(v: RenderView, i: number, dt: number, t: number, emo: number, hud: MageHud | undefined): void {
@@ -256,9 +285,21 @@ export class LookShow {
     dy = Math.atan2(Math.sin(dy), Math.cos(dy));
     s.yaw += dy * Math.min(1, dt * 14);
     if (a === MA.mage) this.mageSeen = s;
-    const crowd = this.crowds.find((c) => c.archs.includes(a))!;
-    const scale = a === MA.boss ? 1.5 : 1;
-    const isSpirit = a === MA.spirit || a === MA.dummy;
+    const odd = this.odd.get(id), stone = !!odd && odd.stone > 0 && !odd.goose, goose = !!odd?.goose;
+    const own = this.crowds.find((c) => c.archs.includes(a))!;
+    const crowd = goose ? { ...own, crowd: this.geese } : a === MA.mage && hud?.six.on && hud.six.weapon === 'sword' ? { ...own, crowd: this.swordMage } : own;
+    const scale = (a === MA.boss ? 1.5 : 1) * (odd?.small ? 0.5 : 1) * (goose ? 1.25 : 1);
+    this.spot.set(id, [x, 0.55 + crowd.crowd.kit.height * scale * 0.25, z]);
+    if (odd?.unseen) {
+      // Unseen: no body. You still see where you are, by your eyes and a little smoke.
+      const ex = Math.sin(s.yaw), ez = Math.cos(s.yaw);
+      for (const k of [-1, 1]) f.sprite(SP.dot, x + ex * 0.15 + ez * 0.05 * k, 1.56, z + ez * 0.15 - ex * 0.05 * k, 0.07, EMO_HOT[2]!, 3);
+      if (r() < dt * 26) this.motes(2, x, 0.3 + r(), z, 1, 0.4);
+      f.decal(DC.unit, x, 0.055, z, 0.64, TEAM_C[team]!, 0.8 + 0.3 * Math.sin(t * 6), 0.4, 0, 2);
+      f.light(x, 1, z, EMO_MAIN[2]!, 3, 4, 2);
+      return;
+    }
+    const isSpirit = !goose && !stone && (a === MA.spirit || a === MA.dummy);
     const main = EMO_MAIN[emo]!;
     const tint = isSpirit ? C.copy(main).lerp(WHITE, 0.35).clone() : null;
     const gemC = a === MA.caster ? EMO_MAIN[2]! : a === MA.mage ? EMO_MAIN[this.mageEmo]! : EMO_MAIN[0]!;
@@ -268,15 +309,27 @@ export class LookShow {
       f.bit({ k: SP.smoke, x, y: 0.9, z, c: EMO_MAIN[this.mageEmo]!, p: 0.5, a: 0.12, s0: 0.6, s1: 0.2, life: 0.3, rot: r() * 6 });
       f.bit({ k: SP.dot, x: x + (r() - 0.5) * 0.5, y: 0.3 + r() * 1.3, z: z + (r() - 0.5) * 0.5, c: EMO_MAIN[this.mageEmo]!, p: 2, s0: 0.1, s1: 0.02, life: 0.45 });
     }
-    crowd.crowd.add(x, 0, z, s.yaw, scale, { t, walk: s.walk, swing: s.swing, cast: s.cast, seed: hash(id) }, Math.min(1, s.flash) * 0.6, tint, (g, gx, gy, gz) => {
+    if (stone) {
+      // Held in the middle of whatever it was doing; tipped, it goes over on its side.
+      const q = odd.tip, over = q * q * 1.5;
+      crowd.crowd.add(x, 0, z, s.yaw, scale, { t: hash(id) * 9, walk: 0.35, swing: 0.45, cast: 0, seed: hash(id) }, -1, null, undefined, q > 0 ? { yaw: odd.tipYaw, a: over } : undefined);
+      f.decal(DC.shadow, x, 0.04, z, 0.85, BLACK, 0, 0.7);
+      f.decal(DC.unit, x, 0.055, z, 0.66, EMO_MAIN[3]!, 0.9, 0.4, 0, 3);
+      if (r() < dt * 5) this.motes(3, x, 0.8, z, 1, 0.4);
+      if (q > 0) f.bit({ k: SP.smoke, x, y: 0.15, z, vy: 0.4, c: SMOKE, p: 0.7, a: 0.35, s0: 0.25, s1: 0.7, life: 0.5, rot: r() * 6, back: true });
+      this.hpBar(v, i, x, (crowd.crowd.kit.height + 0.22) * scale, z);
+      return;
+    }
+    crowd.crowd.add(x, 0, z, s.yaw, scale, { t, walk: s.walk, swing: s.swing, cast: s.cast, seed: hash(id) }, Math.min(1, s.flash) * 0.6, goose ? null : tint, (g, gx, gy, gz) => {
       if (g.kind === 'eye') f.sprite(SP.dot, gx, gy, gz, g.r * 3.1 * scale, eye, this.style.toon ? 1.6 : 4);
       else if (g.kind === 'gem') {
-        const k = 1 + s!.cast * 1.6;
+        const k = (1 + s!.cast * 1.6) * (crowd.crowd === this.swordMage ? 0.45 : 1);
         f.sprite(SP.dot, gx, gy, gz, 0.13 * k, EMO_HOT[0]!.clone().lerp(gemC, 0.35), 5); f.sprite(SP.dot, gx, gy, gz, (this.style.toon ? 0.26 : 0.4) * k, gemC, (this.style.toon ? 0.35 : 0.6) * k);
         f.light(gx, gy, gz, gemC, (a === MA.mage ? 5 : 3.4) * k, 5.5, a === MA.mage ? 3 : 1.2);
       } else { f.sprite(SP.flame, gx, gy, gz, 0.1, LAMP, 2.6, 0, 0, 0.3); f.sprite(SP.dot, gx, gy, gz, 0.42, LAMP, 0.5); f.light(gx, gy, gz, LAMP, 4, 5, 1.4); }
     });
-    const rad = a === MA.boss ? 1.05 : a === MA.beast ? 0.72 : 0.6;
+    const rad = (a === MA.boss ? 1.05 : a === MA.beast ? 0.72 : 0.6) * (odd?.small ? 0.6 : 1);
+    if (goose && s.swing > 0.8) f.bit({ k: SP.leaf, x, y: 0.7, z, vx: (r() - 0.5) * 3, vz: (r() - 0.5) * 3, vy: 1.5 + r() * 1.5, g: 3, drag: 2, c: WHITE, p: 0.9, a: 0.95, s0: 0.12, s1: 0.08, life: 0.9, rot: r() * 6, vr: 6 * (r() - 0.5) });
     f.decal(DC.shadow, x, 0.04, z, rad * 1.35, BLACK, 0, isSpirit ? 0.35 : 0.62);
     f.decal(DC.unit, x, 0.055, z, rad * 1.06, TEAM_C[team]!, a === MA.mage ? 1.5 : 0.95, a === MA.mage ? 0.8 : 0.5, 0, team);
     const extra = (k: number, c: THREE.Color, p = 0.9) => f.decal(DC.unit, x, 0.06, z, rad * (1.06 + k), c, p, 0.3, 0, 2);
@@ -286,7 +339,7 @@ export class LookShow {
     if (bits & UNIT.FLEEING && r() < dt * 14) this.motes(2, x, 1.2, z, 1, 0.35);
     if (isSpirit) { f.sprite(SP.dot, x, 1.25, z, 1.25, main, 0.22); f.light(x, 1.2, z, main, 3.2, 4.5, 0.9); if (r() < dt * 6) this.motes(emo, x, 0.8, z, 1, 0.4); }
     if (bits & UNIT.ARMED) this.blade(x, z, s.yaw, a === MA.mage ? (hud?.arm?.emo ?? 0) : (hud?.allyArm?.emo ?? 0), s.swing, t);
-    this.hpBar(v, i, x, (crowd.crowd.kit.height + 0.22) * scale, z);
+    this.hpBar(v, i, x, (crowd.crowd.kit.height + 0.22) * scale, z, odd?.small ? 0.26 : 0.46);
   }
 
   /** The Arm weapon: a blade of the field it was drawn from, held ready beside its owner. */
@@ -302,6 +355,39 @@ export class LookShow {
     f.sprite(SP.dot, hx + Math.sin(a) * 0.55, 1.25, hz + Math.cos(a) * 0.55, 0.9, c, 0.42 + 0.08 * Math.sin(t * 9));
     f.light(hx, 1.2, hz, c, 6, 5, 1.6);
     if (f.rnd() < 0.25) this.motes(emo, hx + Math.sin(a) * 0.6, 1.2, hz + Math.cos(a) * 0.6, 1, 0.3);
+  }
+
+  /** Links: a live thread from each to the next. */
+  private drawLink(ids: readonly number[], t: number): void {
+    const f = this.fx, at = ids.map((id) => this.spot.get(id)).filter((p) => !!p) as [number, number, number][];
+    const n = at.length > 2 ? at.length : at.length - 1;
+    for (let k = 0; k < n; k++) {
+      const a = at[k]!, b = at[(k + 1) % at.length]!, on = 0.75 + 0.25 * Math.sin(t * 5 + k * 2);
+      f.sprite(SP.beam, a[0], a[1], a[2], 0.3, EMO_MAIN[5]!, 1.7 * on, 0, 0, k * 0.37 + 0.1, b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+      f.sprite(SP.beam, a[0], a[1], a[2], 0.2, EMO_MAIN[3]!, 2.2 * on, 0, 0, k * 0.61 + 0.3, b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    }
+    for (const a of at) { f.sprite(SP.ring, a[0], a[1], a[2], 0.42, EMO_MAIN[5]!, 1.3, 0, 0, 0.6); f.decal(DC.unit, a[0], 0.062, a[2], 0.86, EMO_MAIN[5]!, 1.1, 0.3, 0, 2); }
+  }
+
+  /** The sword's cut in flight: a wide crescent, thin at its ends, bowed ahead in the middle. */
+  private drawSlash(v: RenderView, i: number): void {
+    const f = this.fx, r = f.rnd, x = v.x[i]!, z = v.z[i]!, id = v.id[i]!, emo = v.state[i]! & 0x0f, land = v.state[i]! >> 4, y = 0.85;
+    let s = this.shots.get(id);
+    const dx = Math.sin(v.yaw[i]!), dz = Math.cos(v.yaw[i]!);
+    if (!s) this.shots.set(id, (s = { x, z, arch: MA.slash, emo, team: v.team[i]!, dx, dz, frame: 0, trail: 0 }));
+    if (s.emo !== emo) { s.emo = emo; f.mark(DC.shock, x, z, 1.4, EMO_MAIN[emo]!, 2, 0.1, 0.35); }
+    s.frame = this.n; s.x = x; s.z = z;
+    const main = EMO_MAIN[land || emo]!, inner = EMO_MAIN[emo]!, hot = EMO_HOT[emo]!, half = MAGE.six.slash.half, N = 14, e = this.style.toon ? 0.8 : 1;
+    const at = (u: number): [number, number] => { const w = u * half, b = 0.55 * (1 - u * u) - 0.35; return [x + dz * w + dx * b, z - dx * w + dz * b]; };
+    for (let k = 0; k < N; k++) {
+      const u0 = (k / N) * 2 - 1, u1 = ((k + 1.6) / N) * 2 - 1, [ax, az] = at(u0), [bx, bz] = at(Math.min(1, u1)), thick = 1 - ((u0 + 1 / N) * (u0 + 1 / N)) * 0.85;
+      f.sprite(SP.beam, ax, y, az, 0.34 * thick, main, 2.6 * e, 0, 0, 0.5, bx - ax, 0, bz - az);
+      f.sprite(SP.spark, ax, y, az, 0.13 * thick, hot, 5 * e, 0, 0, 0, bx - ax, 0, bz - az);
+      f.sprite(SP.beam, ax - dx * 0.28, y - 0.06, az - dz * 0.28, 0.42 * thick, inner, 0.9 * e, 0, 0, 0.2, bx - ax, 0, bz - az);
+      if (r() < 0.5) f.bit({ k: SP.dot, x: ax, y: y + (r() - 0.5) * 0.2, z: az, vx: dx * 1.5, vz: dz * 1.5, vy: r() * 0.5, c: main, p: 2, s0: 0.12, s1: 0.02, life: 0.2 + r() * 0.25 });
+    }
+    f.decal(DC.pool, x, 0.05, z, 2.1, main, 0.6, 0);
+    f.light(x, y, z, main, 15, 6, 2.4);
   }
 
   private drawShot(v: RenderView, i: number, t: number): void {
@@ -368,6 +454,8 @@ export class LookShow {
     const left = v.hp[i]!;
     const fade = grave ? 1 : Math.min(1, left / (zone ? 0.5 : 0.9));
     f.field(x, z, R, emo, team, fade, hash(id), zone && !puddle ? 1 : 0, d && !grave ? age : g.age, d, d ? shapeCut(d.shape, age) : 0);
+    // An Echo chamber rings, again and again, from its middle.
+    if (!zone && st & FIELD.ECHO && this.n % 40 === 0) { const ex = d ? d.cx : x, ez = d ? d.cz : z; f.mark(DC.shock, ex, ez, R * 0.95, EMO_MAIN[5]!, 0.28, 0, 1.3); }
     const area = (R * R) / 4, n = dt * area * fade;
     const at = (): [number, number] => { if (d) return spotIn(d, age, r); const q = r() * 6.283, w = Math.sqrt(r()) * R * 0.92; return [x + Math.cos(q) * w, z + Math.sin(q) * w]; };
     const few = (rate: number) => { const q = rate * n; return Math.floor(q) + (r() < q % 1 ? 1 : 0); };

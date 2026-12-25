@@ -6,13 +6,13 @@
  *
  * Keyboard + mouse: WASD / arrows move, the mouse aims; LMB Bolt, RMB Orb,
  * Q Wall, E Zone, R Arm, Space dodge, F staff hit, G throw (or hand to the
- * ally under the cursor), 1/2/3 drop your fields at the cursor, Z / C turn
+ * ally under the cursor), X swaps staff and sword, 1/2/3 drop your fields at the cursor, Z / C turn
  * the camera a quarter, the wheel zooms, Backspace restarts.
  *
  * Gamepad: left stick moves, right stick aims; RT Bolt, LT Orb, RB Wall, LB
  * Zone, A dodge, X staff hit, Y Arm, B throw / hand; the D-pad (left, up,
  * right) drops fields: a tap 4 m out along the aim, holding slides it out to
- * 6 m, releasing drops it; clicking the right stick turns the camera.
+ * 6 m, releasing drops it; D-pad down swaps staff and sword; clicking the right stick turns the camera.
  *
  * Directions are read on screen and turned into the world by the camera's
  * own axes, so they stay right whatever way the camera faces.
@@ -35,6 +35,8 @@ export interface InputDeps {
   zoom(factor: number): void;
   restart(): void;
   toggleHelp(): void;
+  /** Staff to sword and back. */
+  swapWeapon(): void;
   /** Seconds of recovery left (from the HUD): held casts repeat once it is 0. */
   recover(): number;
 }
@@ -183,6 +185,8 @@ export class MageInput {
         return this.deps.send('staff', {});
       case 'KeyG':
         return this.deps.send('throw', { x: this.aim.x, z: this.aim.z });
+      case 'KeyX':
+        return this.deps.swapWeapon();
       case 'KeyZ':
         return this.deps.rotate(1);
       case 'KeyC':
@@ -342,6 +346,7 @@ export class MageInput {
       this.deps.send('throw', target);
     }
     if (pressed(PAD.R3)) this.deps.rotate(1);
+    if (pressed(PAD.DOWN)) this.deps.swapWeapon();
     if (pressed(PAD.BACK)) this.deps.restart();
     if (pressed(PAD.START)) this.deps.toggleHelp();
     // D-pad: pressed, the drop is set down along the aim (as far as the stick is

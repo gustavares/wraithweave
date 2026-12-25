@@ -53,6 +53,14 @@ export const ARENA_SPOTS = {
     { x: 16.5, z: 9.5 },
     { x: 14.5, z: 12.5 }
   ],
+  /** The set 'row': close enough for one slash to catch several. */
+  row: [
+    { x: 12.5, z: 7.2 },
+    { x: 14.3, z: 8.1 },
+    { x: 16.1, z: 9 },
+    { x: 13.4, z: 10.8 },
+    { x: 15.6, z: 11.8 }
+  ],
   caster: { x: 20.5, z: 8.5 },
   grave: { x: 9.5, z: 11.5 }
 } as const;
@@ -79,7 +87,7 @@ export interface FoeSpot {
  * ARENA_SPOTS. The stones and the heart sit away from the fight, toward the
  * mage's side, so finding them is a walk.
  */
-export const ENEMY_SPOTS: Record<Exclude<EnemySet, 'training'>, readonly FoeSpot[]> = {
+export const ENEMY_SPOTS: Record<Exclude<EnemySet, 'training' | 'row'>, readonly FoeSpot[]> = {
   beasts: [
     { family: 'beast', x: 17.5, z: 6.5 },
     { family: 'beast', x: 18.5, z: 8.5 },
@@ -113,6 +121,14 @@ export const ENEMY_SPOTS: Record<Exclude<EnemySet, 'training'>, readonly FoeSpot
     { family: 'demon', x: 20.5, z: 8.5, emo: EMO.hope, name: 'Vharok', stone: { x: 2.5, z: 2.5 } },
     { family: 'sorcerer', x: 21.5, z: 3.5, fields: [EMO.rage, EMO.fear, EMO.calm] },
     { family: 'hunter', x: 12.5, z: 13.5 }
+  ],
+  // For the six test spells: enough bodies to cut through, none that shrugs spells off.
+  pack: [
+    { family: 'beast', x: 17.5, z: 6.5 },
+    { family: 'beast', x: 18.5, z: 8.5 },
+    { family: 'beast', x: 17.5, z: 10.5 },
+    { family: 'unquiet', x: 20.5, z: 5.5, emo: EMO.calm },
+    { family: 'sorcerer', x: 21.5, z: 9.5, fields: [EMO.calm, EMO.hope, EMO.grief] }
   ]
 };
 

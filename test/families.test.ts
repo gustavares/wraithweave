@@ -4,7 +4,7 @@
  * and Envy taking the dark sorcerers' fields, and determinism.
  */
 import { describe, expect, it } from 'vitest';
-import { ENEMY_SPOTS, arenaTilemap, type FoeSpot } from '../src/mage/sim/arena.js';
+import { ARENA_SPOTS, ENEMY_SPOTS, arenaTilemap, type FoeSpot } from '../src/mage/sim/arena.js';
 import { EMO, ENEMY_SETS, MA, MAGE, OPPOSITE, TEAM, UNIT, type Emotion } from '../src/mage/sim/config.js';
 import { addFoe, createMageWorld, spawnSet, stepMage, type MageCommand, type MageHud, type MageWorld, type Unit } from '../src/mage/sim/game.js';
 
@@ -118,6 +118,9 @@ describe('enemy sets', () => {
         expect(foes).toHaveLength(0);
         expect(r.world.state.dummies).toHaveLength(3);
         expect(r.world.state.caster).toBeGreaterThanOrEqual(0);
+      } else if (set === 'row') {
+        expect(foes).toHaveLength(0);
+        expect(r.world.state.dummies).toHaveLength(ARENA_SPOTS.row.length);
       } else {
         expect(r.world.state.dummies).toHaveLength(0);
         const want = ENEMY_SPOTS[set].length + ENEMY_SPOTS[set].filter((s) => s.heart).length;
